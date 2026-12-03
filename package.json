@@ -1,0 +1,20 @@
+{
+  "name": "adom",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Traitement des plannings d'intervention de l'association Adom (Tiloint)",
+  "license": "UNLICENSED",
+  "main": "src/cli.js",
+  "bin": {
+    "adom": "src/cli.js"
+  },
+  "scripts": {
+    "start": "node src/cli.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@caporal/core": "^2.0.7"
+  }
+}
