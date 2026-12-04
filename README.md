@@ -23,7 +23,44 @@ npm start
 
 Sans argument, la commande affiche l'aide de la CLI.
 
+Première fonctionnalité disponible (EF1) :
+
+```bash
+npm start -- validate <fichiers-ou-dossiers...> [--strict]
+```
+
+Pour valider directement le jeu de données fourni :
+
+```bash
+npm run validate:data
+```
+
 > `npm run` seul liste les scripts disponibles (comportement de npm) ; utilise `npm start` pour lancer l'application.
+
+## Vérification du code
+
+```bash
+npm run check   # vérifie la syntaxe JavaScript (sans exécuter)
+npm test        # lance les tests unitaires (node:test, aucune dépendance)
+```
+
+Les tests s'appuient sur le jeu de données `data_SujetA/`. Si les dossiers sont
+absents, les tests correspondants sont ignorés avec un message explicite.
+
+## Documentation
+
+La documentation détaillée est dans [`docs/README.md`](docs/README.md).
+Les problèmes rencontrés dans le cahier des charges pour EF1 sont dans
+[`docs/PROBLEMES_CDC.md`](docs/PROBLEMES_CDC.md).
+Le guide pour contribuer sans être développeur est dans
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Données de test
+
+Le dossier `data_SujetA/` reprend le jeu de référence du cahier des charges :
+
+- `planningDom/` : 3 plannings de domicile (M. Alberti, semaines S1–19, S20, S21–52) ;
+- `planningInterv/` : 3 plannings d'intervenant (C. Gross, mêmes périodes).
 
 ## Arborescence
 
@@ -32,6 +69,19 @@ Adom/
 ├── package.json
 ├── .gitignore
 ├── README.md
-└── src/
-    └── cli.js
+├── CONTRIBUTING.md
+├── Cahier des charges.pdf
+├── data_SujetA/
+│   ├── planningDom/
+│   │   └── *.pla
+│   └── planningInterv/
+│       └── *.pla
+├── docs/
+│   ├── README.md
+│   └── PROBLEMES_CDC.md
+├── src/
+│   ├── cli.js
+│   └── pla.js
+└── test/
+    └── pla.test.js
 ```
