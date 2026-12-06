@@ -12,6 +12,7 @@
 // ============================================================================
 
 const fs = require("node:fs");
+const path = require("node:path");
 
 // ----------------------------------------------------------------------------
 // 1. Types de données manipulées
@@ -601,6 +602,126 @@ function plaFileName(worker, firstWeek, lastWeek) {
   return `${weeks}_Int_${slug}.pla`;
 }
 
+// ----------------------------------------------------------------------------
+// 10. Import complet (EF7)
+// ----------------------------------------------------------------------------
+
+// Intervenant attendu par --worker : "Nom -- Fonction" (CDC, EF7).
+const WORKER_RE = /^\S.* -- \S.*$/;
+const DEFAULT_FROM_WEEK = 1;
+const DEFAULT_TO_WEEK = 52;
+const MAX_WEEK = 53;
+
+/**
+ * Importe un fichier iCalendar : calcule les fichiers PLA à produire et le
+ * rapport d'import, sans rien écrire sur le disque (voir writePlaFiles()).
+ * @param {string} icsPath Fichier .ics à importer.
+ * @param {{worker: string, year: number, fromWeek?: number, toWeek?: number}} options
+ * @returns {{files: {fileName: string, firstWeek: number, lastWeek: number, content: string}[],
+ *            report: {read: number, retained: number, ignored: number, rounded: number},
+ *            anomalies: Object[]}}
+ */
+function importIcs(icsPath, options) {
+  const anomalies = [];
+  const report = { read: 0, retained: 0, ignored: 0, rounded: 0 };
+  const fromWeek = options.fromWeek ?? DEFAULT_FROM_WEEK;
+  const toWeek = options.toWeek ?? DEFAULT_TO_WEEK;
+  const fail = (message) => ({ files: [], report, anomalies: [makeAnomaly("error", icsPath, message)] });
+
+  // 1. Vérification des options.
+  if (!options.worker || !WORKER_RE.test(options.worker)) {
+    return fail('invalid worker: expected "Name -- Function", e.g. "M. Champs -- Infirmière"');
+  }
+  if (!Number.isInteger(options.year)) {
+    return fail("invalid year: expected a year such as 2026");
+  }
+  const validRange =
+    Number.isInteger(fromWeek) && Number.isInteger(toWeek) && fromWeek >= 1 && toWeek <= MAX_WEEK && fromWeek <= toWeek;
+  if (!validRange) {
+    return fail(`invalid week range: expected 1 <= from <= to <= ${MAX_WEEK}`);
+  }
+
+  // 2. Lecture du fichier : en cas d'erreur ou sans événement, aucun fichier (EF7).
+  const parsed = parseIcsFile(icsPath);
+  anomalies.push(...parsed.anomalies);
+  if (parsed.events.length === 0 || parsed.anomalies.some((item) => item.severity === "error")) {
+    return { files: [], report, anomalies };
+  }
+
+  // 3. Développement des événements et rapport d'import.
+  const weekOptions = { year: options.year, fromWeek, toWeek };
+  const occurrences = [];
+  for (const event of parsed.events) {
+    report.read += 1;
+    const expanded = expandEvent(event, weekOptions, icsPath);
+    anomalies.push(...expanded.anomalies);
+
+    if (expanded.occurrences.length === 0) {
+      report.ignored += 1; // écarté, ou hors de la plage de semaines
+      continue;
+    }
+    report.retained += 1;
+    if (expanded.rounded) {
+      report.rounded += 1;
+    }
+    occurrences.push(...expanded.occurrences);
+  }
+
+  if (occurrences.length === 0) {
+    anomalies.push(makeAnomaly("warning", icsPath, "no event in the requested weeks: no file written"));
+    return { files: [], report, anomalies };
+  }
+
+  // 4. Grilles, puis un fichier PLA par période de semaines identiques.
+  const built = buildWeekGrids(occurrences, icsPath);
+  anomalies.push(...built.anomalies);
+
+  const files = groupPeriods(built.grids, fromWeek, toWeek).map((period) => ({
+    fileName: plaFileName(options.worker, period.firstWeek, period.lastWeek),
+    firstWeek: period.firstWeek,
+    lastWeek: period.lastWeek,
+    content: renderPla(options.worker, period.grid),
+  }));
+
+  return { files, report, anomalies };
+}
+
+/**
+ * Écrit les fichiers PLA produits par importIcs() dans le dossier de sortie.
+ * Un fichier existant n'est jamais écrasé sans l'option force, pour ne pas
+ * détruire un planning PlanInfo par erreur.
+ * @param {{fileName: string, content: string}[]} files
+ * @param {string} outputDir Dossier de sortie (créé s'il n'existe pas).
+ * @param {{force?: boolean}} [options]
+ * @returns {{written: string[], anomalies: Object[]}}
+ */
+function writePlaFiles(files, outputDir, options = {}) {
+  const written = [];
+  const anomalies = [];
+
+  try {
+    fs.mkdirSync(outputDir, { recursive: true });
+  } catch (error) {
+    return { written, anomalies: [makeAnomaly("error", outputDir, `cannot create output directory: ${error.message}`)] };
+  }
+
+  for (const file of files) {
+    const filePath = path.join(outputDir, file.fileName);
+    if (fs.existsSync(filePath) && !options.force) {
+      anomalies.push(makeAnomaly("error", filePath, "file already exists (use --force to overwrite)"));
+      continue;
+    }
+    try {
+      fs.writeFileSync(filePath, file.content, "utf8");
+      written.push(filePath);
+    } catch (error) {
+      anomalies.push(makeAnomaly("error", filePath, `cannot write file: ${error.message}`));
+    }
+  }
+
+  return { written, anomalies };
+}
+
 
 
 
@@ -625,4 +746,6 @@ module.exports = {
   groupPeriods,
   renderPla,
   plaFileName,
+  importIcs,
+  writePlaFiles,
 };

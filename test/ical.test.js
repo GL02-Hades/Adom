@@ -20,7 +20,7 @@ const { parsePlaFile } = require("../src/pla");
 
 const {
   parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, toSlot, expandEvent,
-  makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName,
+  makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles,
 } = require("../src/ical");
 
 
@@ -325,5 +325,71 @@ test("un fichier PLA produit est relu sans erreur par EF1 (ENF2)", () => {
   assert.deepEqual(errors, []);
   assert.equal(result.planning.type, "worker");
   assert.deepEqual(result.planning.period, { firstWeek: 20, lastWeek: 20 });
+});
+
+// ----------------------------------------------------------------------------
+// 9. Import complet (EF7)
+// ----------------------------------------------------------------------------
+
+const CHAMPS_FILE = path.join(__dirname, "data", "champs.ics");
+const CHAMPS_OPTIONS = { worker: WORKER, year: 2026, fromWeek: 20, toWeek: 24 };
+
+test("importIcs produit le rapport d'import attendu", () => {
+  const { report, anomalies } = importIcs(CHAMPS_FILE, CHAMPS_OPTIONS);
+
+  assert.deepEqual(report, { read: 4, retained: 2, ignored: 2, rounded: 1 });
+  // Journée entière et répétition quotidienne : deux avertissements, aucune erreur.
+  assert.equal(anomalies.filter((item) => item.severity === "warning").length, 2);
+  assert.equal(anomalies.filter((item) => item.severity === "error").length, 0);
+});
+
+test("importIcs produit un fichier par période de semaines identiques", () => {
+  const { files } = importIcs(CHAMPS_FILE, CHAMPS_OPTIONS);
+  assert.deepEqual(
+    files.map((file) => file.fileName),
+    ["S20_Int_Champs.pla", "S21_Int_Champs.pla", "S22_23_Int_Champs.pla", "S24_Int_Champs.pla"],
+  );
+});
+
+test("importIcs refuse un intervenant mal formé", () => {
+  const result = importIcs(CHAMPS_FILE, { ...CHAMPS_OPTIONS, worker: "Champs" });
+  assert.deepEqual(result.files, []);
+  assert.equal(result.anomalies[0].severity, "error");
+});
+
+test("importIcs refuse une plage de semaines invalide", () => {
+  const result = importIcs(CHAMPS_FILE, { ...CHAMPS_OPTIONS, fromWeek: 30, toWeek: 10 });
+  assert.deepEqual(result.files, []);
+  assert.equal(result.anomalies[0].severity, "error");
+});
+
+test("les fichiers écrits par writePlaFiles sont relus sans erreur par EF1 (ENF2)", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const { files } = importIcs(CHAMPS_FILE, CHAMPS_OPTIONS);
+  const { written, anomalies } = writePlaFiles(files, directory);
+
+  assert.deepEqual(anomalies, []);
+  assert.equal(written.length, 4);
+  for (const filePath of written) {
+    const errors = parsePlaFile(filePath).anomalies.filter((item) => item.severity === "error");
+    assert.deepEqual(errors, [], `${path.basename(filePath)} ne doit contenir aucune erreur`);
+  }
+
+  fs.rmSync(directory, { recursive: true, force: true });
+});
+
+test("writePlaFiles n'écrase pas un fichier existant sans force", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const { files } = importIcs(CHAMPS_FILE, CHAMPS_OPTIONS);
+  writePlaFiles(files, directory);
+
+  const second = writePlaFiles(files, directory);
+  assert.equal(second.written.length, 0);
+  assert.equal(second.anomalies[0].severity, "error");
+
+  const forced = writePlaFiles(files, directory, { force: true });
+  assert.equal(forced.written.length, 4);
+
+  fs.rmSync(directory, { recursive: true, force: true });
 });
 
