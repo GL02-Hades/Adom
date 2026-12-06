@@ -14,7 +14,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-const { parseIcsFile, parseIcsContent, unfoldLines } = require("../src/ical");
+const { parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime } = require("../src/ical");
 
 const SAMPLE_FILE = path.join(__dirname, "data", "sample.ics");
 
@@ -71,4 +71,32 @@ test("un fichier introuvable est signalé sans lever d'exception", () => {
 
   assert.equal(result.events.length, 0);
   assert.equal(result.anomalies[0].severity, "error");
+});
+
+// ----------------------------------------------------------------------------
+// 4. Dates et heures
+// ----------------------------------------------------------------------------
+
+test("parseIcsDateTime lit une heure locale", () => {
+  const result = parseIcsDateTime({ params: {}, value: "20260512T063000" });
+  assert.deepEqual(result, { allDay: false, year: 2026, month: 5, day: 12, hour: 6, minute: 30 });
+});
+
+test("parseIcsDateTime convertit une heure UTC en heure d'été française", () => {
+  const result = parseIcsDateTime({ params: {}, value: "20260512T043000Z" });
+  assert.deepEqual(result, { allDay: false, year: 2026, month: 5, day: 12, hour: 6, minute: 30 });
+});
+
+test("parseIcsDateTime convertit une heure UTC en heure d'hiver française", () => {
+  const result = parseIcsDateTime({ params: {}, value: "20260115T053000Z" });
+  assert.deepEqual(result, { allDay: false, year: 2026, month: 1, day: 15, hour: 6, minute: 30 });
+});
+
+test("parseIcsDateTime reconnaît un événement journée entière", () => {
+  assert.deepEqual(parseIcsDateTime({ params: { VALUE: "DATE" }, value: "20260512" }), { allDay: true });
+  assert.deepEqual(parseIcsDateTime({ params: {}, value: "20260512" }), { allDay: true });
+});
+
+test("parseIcsDateTime renvoie null pour une valeur illisible", () => {
+  assert.equal(parseIcsDateTime({ params: {}, value: "demain matin" }), null);
 });

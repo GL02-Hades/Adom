@@ -181,7 +181,70 @@ function parseIcsFile(filePath) {
 }
 
 // ----------------------------------------------------------------------------
-// 5. API publique
+// 5. Dates et heures
+// ----------------------------------------------------------------------------
+
+// Date-heure iCalendar : AAAAMMJJ "T" HHMMSS, suivie d'un "Z" si l'heure est en UTC.
+const DATE_TIME_RE = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/;
+// Date seule (événement "journée entière") : AAAAMMJJ.
+const DATE_ONLY_RE = /^\d{8}$/;
+
+// Sert à convertir une heure UTC en heure française (été comme hiver).
+const PARIS_FORMAT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Paris",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/**
+ * Lit la valeur d'une propriété DTSTART ou DTEND.
+ * Une heure UTC (suffixe Z) est convertie en heure française (CDC, annexe EF7).
+ * @param {{params: Object, value: string}} property
+ * @returns {{allDay: true}|{allDay: false, year: number, month: number, day: number, hour: number, minute: number}|null}
+ */
+function parseIcsDateTime(property) {
+  const value = property.value.trim();
+
+  if (property.params.VALUE === "DATE" || DATE_ONLY_RE.test(value)) {
+    return { allDay: true };
+  }
+
+  const match = DATE_TIME_RE.exec(value);
+  if (!match) {
+    return null;
+  }
+
+  const [, year, month, day, hour, minute, , utc] = match.map((part, index) =>
+    index >= 1 && index <= 6 ? Number(part) : part,
+  );
+
+  if (utc !== "Z") {
+    return { allDay: false, year, month, day, hour, minute };
+  }
+
+  // Heure UTC : on demande à Intl l'heure correspondante à Paris.
+  const instant = new Date(Date.UTC(year, month - 1, day, hour, minute));
+  const parts = {};
+  for (const part of PARIS_FORMAT.formatToParts(instant)) {
+    parts[part.type] = part.value;
+  }
+
+  return {
+    allDay: false,
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour),
+    minute: Number(parts.minute),
+  };
+}
+
+// ----------------------------------------------------------------------------
+// 6. API publique
 // ----------------------------------------------------------------------------
 
 module.exports = {
@@ -189,4 +252,5 @@ module.exports = {
   parseProperty,
   parseIcsContent,
   parseIcsFile,
+  parseIcsDateTime,
 };
