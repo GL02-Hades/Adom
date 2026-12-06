@@ -244,7 +244,60 @@ function parseIcsDateTime(property) {
 }
 
 // ----------------------------------------------------------------------------
-// 6. API publique
+// 6. Créneaux
+// ----------------------------------------------------------------------------
+
+const SLOT_MINUTES = 30; // un créneau PLA dure une demi-heure
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Calcule la semaine ISO 8601 d'une date et son jour (0 = lundi ... 6 = dimanche).
+ * Une semaine appartient à l'année de son jeudi : le 1er janvier 2027 (vendredi)
+ * est donc en semaine 53 de 2026.
+ * @param {number} year
+ * @param {number} month 1 à 12
+ * @param {number} day 1 à 31
+ * @returns {{weekYear: number, week: number, day: number}}
+ */
+function isoWeek(year, month, day) {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const dayIndex = (date.getUTCDay() + 6) % 7; // getUTCDay : 0 = dimanche
+
+  // Jeudi de la même semaine : il donne l'année ISO.
+  const thursday = new Date(date);
+  thursday.setUTCDate(date.getUTCDate() - dayIndex + 3);
+  const weekYear = thursday.getUTCFullYear();
+
+  // Le 4 janvier est toujours en semaine 1 : on part du jeudi de cette semaine.
+  const firstThursday = new Date(Date.UTC(weekYear, 0, 4));
+  firstThursday.setUTCDate(firstThursday.getUTCDate() - ((firstThursday.getUTCDay() + 6) % 7) + 3);
+
+  const week = 1 + Math.round((thursday - firstThursday) / (7 * DAY_MS));
+  return { weekYear, week, day: dayIndex };
+}
+
+/**
+ * Convertit une date-heure lue par parseIcsDateTime() en créneau PLA.
+ * Une heure qui ne tombe pas sur une demi-heure est arrondie : vers le bas pour
+ * un début, vers le haut pour une fin, afin que l'intervention soit couverte
+ * en entier. Une fin à minuit donne le créneau 48 ("fin de journée").
+ * @param {{year: number, month: number, day: number, hour: number, minute: number}} dateTime
+ * @param {"start"|"end"} mode
+ * @returns {{weekYear: number, week: number, day: number, slot: number, rounded: boolean}}
+ */
+function toSlot(dateTime, mode) {
+  const exact = (dateTime.hour * 60 + dateTime.minute) / SLOT_MINUTES;
+  const slot = mode === "end" ? Math.ceil(exact) : Math.floor(exact);
+
+  return {
+    ...isoWeek(dateTime.year, dateTime.month, dateTime.day),
+    slot,
+    rounded: !Number.isInteger(exact),
+  };
+}
+
+// ----------------------------------------------------------------------------
+// API publique
 // ----------------------------------------------------------------------------
 
 module.exports = {
@@ -253,4 +306,6 @@ module.exports = {
   parseIcsContent,
   parseIcsFile,
   parseIcsDateTime,
+  isoWeek,
+  toSlot,
 };

@@ -14,7 +14,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-const { parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime } = require("../src/ical");
+const { parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, toSlot } = require("../src/ical");
 
 const SAMPLE_FILE = path.join(__dirname, "data", "sample.ics");
 
@@ -99,4 +99,38 @@ test("parseIcsDateTime reconnaît un événement journée entière", () => {
 
 test("parseIcsDateTime renvoie null pour une valeur illisible", () => {
   assert.equal(parseIcsDateTime({ params: {}, value: "demain matin" }), null);
+});
+
+// ----------------------------------------------------------------------------
+// 5. Créneaux
+// ----------------------------------------------------------------------------
+
+test("isoWeek donne la semaine ISO et le jour (exemple du CDC)", () => {
+  // Annexe C du CDC : le lundi de la semaine 21 de 2026 est le 18/05/2026.
+  assert.deepEqual(isoWeek(2026, 5, 18), { weekYear: 2026, week: 21, day: 0 });
+  assert.deepEqual(isoWeek(2026, 5, 12), { weekYear: 2026, week: 20, day: 1 });
+});
+
+test("isoWeek gère les semaines à cheval sur deux années", () => {
+  assert.deepEqual(isoWeek(2026, 1, 1), { weekYear: 2026, week: 1, day: 3 });
+  assert.deepEqual(isoWeek(2027, 1, 1), { weekYear: 2026, week: 53, day: 4 });
+});
+
+test("toSlot convertit 6h30 en créneau 13 sans arrondi", () => {
+  const dateTime = { year: 2026, month: 5, day: 12, hour: 6, minute: 30 };
+  assert.deepEqual(toSlot(dateTime, "start"), {
+    weekYear: 2026, week: 20, day: 1, slot: 13, rounded: false,
+  });
+});
+
+test("toSlot arrondit un début vers le bas et une fin vers le haut", () => {
+  const dateTime = { year: 2026, month: 5, day: 12, hour: 6, minute: 40 };
+  assert.equal(toSlot(dateTime, "start").slot, 13);
+  assert.equal(toSlot(dateTime, "end").slot, 14);
+  assert.equal(toSlot(dateTime, "start").rounded, true);
+});
+
+test("toSlot donne le créneau 48 pour une fin arrondie à minuit", () => {
+  const dateTime = { year: 2026, month: 5, day: 12, hour: 23, minute: 45 };
+  assert.equal(toSlot(dateTime, "end").slot, 48);
 });
