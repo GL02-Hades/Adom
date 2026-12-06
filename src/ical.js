@@ -452,6 +452,79 @@ function expandEvent(event, options, filePath) {
   };
 }
 
+// ----------------------------------------------------------------------------
+// 8. Grilles hebdomadaires
+// ----------------------------------------------------------------------------
+
+const DAY_COUNT = 7;
+const EMPTY_CELL = "vide";
+// Noms des jours pour les messages (en anglais, ENF5).
+const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+// Caractères autorisés dans un mot de la grammaire ABNF (lettres, chiffres, ' - .).
+const FORBIDDEN_CHARS_RE = /[^\p{L}\p{N}'.-]+/gu;
+
+/**
+ * Fabrique une cellule "Indisponible (...)" à partir du SUMMARY d'un événement.
+ * Les caractères interdits par la grammaire (":", "(", ";", ","...) sont
+ * remplacés par des espaces, sinon le fichier PLA produit serait invalide.
+ * @param {string} summary
+ * @returns {string}
+ */
+function makeUnavailableCell(summary) {
+  const cleaned = summary.replace(FORBIDDEN_CHARS_RE, " ").trim().replace(/\s+/g, " ");
+  return `Indisponible (${cleaned || "Agenda"})`;
+}
+
+/**
+ * Formate un créneau pour les messages, ex. 13 -> "06h30".
+ * @param {number} slot
+ * @returns {string}
+ */
+function formatSlot(slot) {
+  const hours = String(Math.floor(slot / 2)).padStart(2, "0");
+  return `${hours}h${slot % 2 === 0 ? "00" : "30"}`;
+}
+
+/**
+ * Remplit une grille 48 x 7 par semaine à partir des occurrences.
+ * Si deux événements tombent sur le même créneau, le premier est gardé et un
+ * avertissement est émis (CDC, EF7), une seule fois par occurrence.
+ * @param {Object[]} occurrences Occurrences produites par expandEvent().
+ * @param {string} filePath Utilisé dans les anomalies.
+ * @returns {{grids: Map<number, string[][]>, anomalies: Object[]}}
+ */
+function buildWeekGrids(occurrences, filePath) {
+  const grids = new Map();
+  const anomalies = [];
+
+  for (const occurrence of occurrences) {
+    if (!grids.has(occurrence.week)) {
+      grids.set(occurrence.week, Array.from({ length: SLOTS_PER_DAY }, () => new Array(DAY_COUNT).fill(EMPTY_CELL)));
+    }
+    const grid = grids.get(occurrence.week);
+    const cell = makeUnavailableCell(occurrence.summary);
+    let conflictSlot = null;
+
+    for (let slot = occurrence.startSlot; slot < occurrence.endSlot; slot += 1) {
+      if (grid[slot][occurrence.day] === EMPTY_CELL) {
+        grid[slot][occurrence.day] = cell;
+      } else if (conflictSlot === null) {
+        conflictSlot = slot;
+      }
+    }
+
+    if (conflictSlot !== null) {
+      anomalies.push(makeAnomaly(
+        "warning",
+        filePath,
+        `two events on the same slot (week ${occurrence.week}, ${DAY_NAMES[occurrence.day]} ` +
+          `${formatSlot(conflictSlot)}): first one kept, "${occurrence.summary}" ignored on this slot`,
+      ));
+    }
+  }
+
+  return { grids, anomalies };
+}
 
 // ----------------------------------------------------------------------------
 // API publique
@@ -467,4 +540,6 @@ module.exports = {
   toSlot,
   parseRrule,
   expandEvent,
+  makeUnavailableCell,
+  buildWeekGrids,
 };

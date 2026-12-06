@@ -16,7 +16,9 @@ const path = require("node:path");
 
 const {
   parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, toSlot, expandEvent,
+  makeUnavailableCell, buildWeekGrids,
 } = require("../src/ical");
+
 
 const SAMPLE_FILE = path.join(__dirname, "data", "sample.ics");
 
@@ -214,3 +216,50 @@ test("expandEvent ignore un événement annulé", () => {
   const event = eventFrom(["DTSTART:20260512T063000", "DTEND:20260512T070000", "STATUS:CANCELLED"]);
   assert.equal(expandEvent(event, YEAR_2026, "test.ics").ignored, true);
 });
+
+// ----------------------------------------------------------------------------
+// 7. Grilles hebdomadaires
+// ----------------------------------------------------------------------------
+
+test("makeUnavailableCell produit une cellule Indisponible conforme à la grammaire", () => {
+  assert.equal(makeUnavailableCell("Formation continue"), "Indisponible (Formation continue)");
+  assert.equal(makeUnavailableCell("RDV : Dr. Martin (cabinet)"), "Indisponible (RDV Dr. Martin cabinet)");
+  assert.equal(makeUnavailableCell(""), "Indisponible (Agenda)");
+});
+
+test("buildWeekGrids place une occurrence sur ses créneaux", () => {
+  const occurrences = [{ week: 20, day: 1, startSlot: 13, endSlot: 15, summary: "Formation", location: "" }];
+  const { grids, anomalies } = buildWeekGrids(occurrences, "test.ics");
+  const grid = grids.get(20);
+
+  assert.equal(grid.length, 48);
+  assert.equal(grid[13][1], "Indisponible (Formation)");
+  assert.equal(grid[14][1], "Indisponible (Formation)");
+  assert.equal(grid[15][1], "vide");
+  assert.equal(grid[13][0], "vide");
+  assert.deepEqual(anomalies, []);
+});
+
+test("buildWeekGrids crée une grille par semaine", () => {
+  const occurrences = [
+    { week: 20, day: 1, startSlot: 13, endSlot: 14, summary: "A", location: "" },
+    { week: 21, day: 1, startSlot: 13, endSlot: 14, summary: "A", location: "" },
+  ];
+  const { grids } = buildWeekGrids(occurrences, "test.ics");
+  assert.deepEqual([...grids.keys()], [20, 21]);
+});
+
+test("buildWeekGrids garde le premier événement en cas de conflit et avertit", () => {
+  const occurrences = [
+    { week: 20, day: 1, startSlot: 13, endSlot: 15, summary: "Premier", location: "" },
+    { week: 20, day: 1, startSlot: 14, endSlot: 16, summary: "Second", location: "" },
+  ];
+  const { grids, anomalies } = buildWeekGrids(occurrences, "test.ics");
+  const grid = grids.get(20);
+
+  assert.equal(grid[14][1], "Indisponible (Premier)");
+  assert.equal(grid[15][1], "Indisponible (Second)");
+  assert.equal(anomalies.length, 1);
+  assert.equal(anomalies[0].severity, "warning");
+});
+
