@@ -527,6 +527,86 @@ function buildWeekGrids(occurrences, filePath) {
 }
 
 // ----------------------------------------------------------------------------
+// 9. Fichiers PLA produits
+// ----------------------------------------------------------------------------
+
+const CRLF = "\r\n"; // fin de ligne imposée par le format PLA
+const DAYS_LINE = "lundi;mardi;mercredi;jeudi;vendredi;samedi;dimanche";
+
+/**
+ * Crée une grille 48 x 7 entièrement vide.
+ * @returns {string[][]}
+ */
+function emptyGrid() {
+  return Array.from({ length: SLOTS_PER_DAY }, () => new Array(DAY_COUNT).fill(EMPTY_CELL));
+}
+
+/**
+ * Regroupe les semaines consécutives de grilles identiques en périodes
+ * (CDC, EF7 : un fichier PLA par période de semaines identiques).
+ * Une semaine sans événement reçoit une grille vide, pour couvrir toute la plage.
+ * @param {Map<number, string[][]>} grids Grilles produites par buildWeekGrids().
+ * @param {number} fromWeek
+ * @param {number} toWeek
+ * @returns {{firstWeek: number, lastWeek: number, grid: string[][]}[]}
+ */
+function groupPeriods(grids, fromWeek, toWeek) {
+  const periods = [];
+
+  for (let week = fromWeek; week <= toWeek; week += 1) {
+    const grid = grids.get(week) ?? emptyGrid();
+    const previous = periods[periods.length - 1];
+
+    // Deux grilles sont identiques si leur texte l'est.
+    if (previous && JSON.stringify(previous.grid) === JSON.stringify(grid)) {
+      previous.lastWeek = week;
+    } else {
+      periods.push({ firstWeek: week, lastWeek: week, grid });
+    }
+  }
+
+  return periods;
+}
+
+/**
+ * Écrit le texte d'un fichier PLA d'intervenant (grammaire "fichier-int" du CDC).
+ * @param {string} worker Intervenant au format "Nom -- Fonction".
+ * @param {string[][]} grid Grille 48 x 7.
+ * @returns {string}
+ */
+function renderPla(worker, grid) {
+  const lines = [
+    `### ${worker}`,
+    DAYS_LINE,
+    ...grid.map((row) => row.map((cell) => `${cell};`).join("")),
+  ];
+  return lines.join(CRLF) + CRLF;
+}
+
+/**
+ * Construit le nom d'un fichier PLA d'intervenant, ex. "S1_19_Int_Champs.pla".
+ * On garde le dernier mot du nom, sans accents ni caractères spéciaux, comme
+ * dans le jeu de données (S20_Int_Gross.pla pour "C. Gross").
+ * @param {string} worker Intervenant au format "Nom -- Fonction".
+ * @param {number} firstWeek
+ * @param {number} lastWeek
+ * @returns {string}
+ */
+function plaFileName(worker, firstWeek, lastWeek) {
+  const name = worker.split(" -- ")[0].trim();
+  const lastWord = name.split(/\s+/).pop() || "";
+  const slug =
+    lastWord.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]/g, "") || "Inconnu";
+  const weeks = firstWeek === lastWeek ? `S${firstWeek}` : `S${firstWeek}_${lastWeek}`;
+  return `${weeks}_Int_${slug}.pla`;
+}
+
+
+
+
+
+
+// ----------------------------------------------------------------------------
 // API publique
 // ----------------------------------------------------------------------------
 
@@ -541,5 +621,8 @@ module.exports = {
   parseRrule,
   expandEvent,
   makeUnavailableCell,
-  buildWeekGrids,
+  buildWeekGrids,  
+  groupPeriods,
+  renderPla,
+  plaFileName,
 };

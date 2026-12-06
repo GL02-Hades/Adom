@@ -14,9 +14,13 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
+const fs = require("node:fs");
+const os = require("node:os");
+const { parsePlaFile } = require("../src/pla");
+
 const {
   parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, toSlot, expandEvent,
-  makeUnavailableCell, buildWeekGrids,
+  makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName,
 } = require("../src/ical");
 
 
@@ -261,5 +265,65 @@ test("buildWeekGrids garde le premier événement en cas de conflit et avertit",
   assert.equal(grid[15][1], "Indisponible (Second)");
   assert.equal(anomalies.length, 1);
   assert.equal(anomalies[0].severity, "warning");
+});
+
+// ----------------------------------------------------------------------------
+// 8. Fichiers PLA produits
+// ----------------------------------------------------------------------------
+
+const WORKER = "M. Champs -- Infirmière";
+
+/**
+ * Grille d'une semaine contenant un seul rendez-vous le mardi de 6h30 à 7h30.
+ * @param {number} week
+ */
+function gridsWithOneEvent(week) {
+  const occurrences = [{ week, day: 1, startSlot: 13, endSlot: 15, summary: "RDV : Dr. Martin (cabinet)", location: "" }];
+  return buildWeekGrids(occurrences, "test.ics").grids;
+}
+
+test("groupPeriods regroupe les semaines identiques et complète avec des semaines vides", () => {
+  const periods = groupPeriods(gridsWithOneEvent(20), 18, 22);
+  const weeks = periods.map((period) => [period.firstWeek, period.lastWeek]);
+  assert.deepEqual(weeks, [[18, 19], [20, 20], [21, 22]]);
+});
+
+test("groupPeriods fusionne deux semaines consécutives identiques", () => {
+  const grids = gridsWithOneEvent(20);
+  grids.set(21, gridsWithOneEvent(21).get(21));
+  const weeks = groupPeriods(grids, 20, 21).map((period) => [period.firstWeek, period.lastWeek]);
+  assert.deepEqual(weeks, [[20, 21]]);
+});
+
+test("renderPla écrit 50 lignes CRLF au format PlanInfo", () => {
+  const text = renderPla(WORKER, gridsWithOneEvent(20).get(20));
+  const lines = text.split("\r\n");
+
+  assert.equal(lines.pop(), ""); // le fichier se termine par CRLF
+  assert.equal(lines.length, 50);
+  assert.equal(lines[0], "### M. Champs -- Infirmière");
+  assert.equal(lines[1], "lundi;mardi;mercredi;jeudi;vendredi;samedi;dimanche");
+  // Ligne 16 = créneau 13 (06h30), le mardi est la 2e cellule.
+  assert.equal(lines[15].split(";")[1], "Indisponible (RDV Dr. Martin cabinet)");
+});
+
+test("plaFileName suit la convention de nommage du CDC", () => {
+  assert.equal(plaFileName(WORKER, 1, 19), "S1_19_Int_Champs.pla");
+  assert.equal(plaFileName("C. Gross -- Infirmière", 20, 20), "S20_Int_Gross.pla");
+  assert.equal(plaFileName("É. Léger -- Kiné", 21, 52), "S21_52_Int_Leger.pla");
+});
+
+test("un fichier PLA produit est relu sans erreur par EF1 (ENF2)", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const filePath = path.join(directory, plaFileName(WORKER, 20, 20));
+  fs.writeFileSync(filePath, renderPla(WORKER, gridsWithOneEvent(20).get(20)), "utf8");
+
+  const result = parsePlaFile(filePath);
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  const errors = result.anomalies.filter((item) => item.severity === "error");
+  assert.deepEqual(errors, []);
+  assert.equal(result.planning.type, "worker");
+  assert.deepEqual(result.planning.period, { firstWeek: 20, lastWeek: 20 });
 });
 
