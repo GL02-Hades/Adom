@@ -14,7 +14,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-const { parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, toSlot } = require("../src/ical");
+const {
+  parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, toSlot, expandEvent,
+} = require("../src/ical");
 
 const SAMPLE_FILE = path.join(__dirname, "data", "sample.ics");
 
@@ -133,4 +135,82 @@ test("toSlot arrondit un début vers le bas et une fin vers le haut", () => {
 test("toSlot donne le créneau 48 pour une fin arrondie à minuit", () => {
   const dateTime = { year: 2026, month: 5, day: 12, hour: 23, minute: 45 };
   assert.equal(toSlot(dateTime, "end").slot, 48);
+});
+
+// ----------------------------------------------------------------------------
+// 6. Développement des événements
+// ----------------------------------------------------------------------------
+
+const YEAR_2026 = { year: 2026, fromWeek: 1, toWeek: 53 };
+
+/**
+ * Construit un événement à partir de ses lignes, en passant par le vrai parser.
+ * @param {string[]} lines
+ */
+function eventFrom(lines) {
+  const content = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", ...lines, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  return parseIcsContent(content, "test.ics").events[0];
+}
+
+test("expandEvent donne une occurrence pour un événement simple", () => {
+  const event = eventFrom(["DTSTART:20260512T063000", "DTEND:20260512T070000", "SUMMARY:M. Jeannot"]);
+  const result = expandEvent(event, YEAR_2026, "test.ics");
+
+  assert.equal(result.ignored, false);
+  assert.deepEqual(result.occurrences, [
+    { week: 20, day: 1, startSlot: 13, endSlot: 14, summary: "M. Jeannot", location: "" },
+  ]);
+});
+
+test("expandEvent développe une répétition hebdomadaire avec COUNT", () => {
+  const event = eventFrom(["DTSTART:20260512T063000", "DTEND:20260512T070000", "RRULE:FREQ=WEEKLY;COUNT=3"]);
+  const weeks = expandEvent(event, YEAR_2026, "test.ics").occurrences.map((item) => item.week);
+  assert.deepEqual(weeks, [20, 21, 22]);
+});
+
+test("expandEvent gère BYDAY (plusieurs jours par semaine)", () => {
+  const event = eventFrom([
+    "DTSTART:20260518T063000", "DTEND:20260518T070000", "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4",
+  ]);
+  const result = expandEvent(event, YEAR_2026, "test.ics").occurrences.map((item) => [item.week, item.day]);
+  assert.deepEqual(result, [[21, 0], [21, 2], [22, 0], [22, 2]]);
+});
+
+test("expandEvent s'arrête à la date UNTIL incluse", () => {
+  const event = eventFrom([
+    "DTSTART:20260518T063000", "DTEND:20260518T070000", "RRULE:FREQ=WEEKLY;UNTIL=20260601",
+  ]);
+  const weeks = expandEvent(event, YEAR_2026, "test.ics").occurrences.map((item) => item.week);
+  assert.deepEqual(weeks, [21, 22, 23]);
+});
+
+test("expandEvent ne garde que la plage de semaines demandée", () => {
+  const event = eventFrom(["DTSTART:20260512T063000", "DTEND:20260512T070000", "RRULE:FREQ=WEEKLY;COUNT=3"]);
+  const options = { year: 2026, fromWeek: 21, toWeek: 21 };
+  const weeks = expandEvent(event, options, "test.ics").occurrences.map((item) => item.week);
+  assert.deepEqual(weeks, [21]);
+});
+
+test("expandEvent accepte une fin à minuit le lendemain (créneau 48)", () => {
+  const event = eventFrom(["DTSTART:20260512T230000", "DTEND:20260513T000000"]);
+  const [occurrence] = expandEvent(event, YEAR_2026, "test.ics").occurrences;
+  assert.equal(occurrence.startSlot, 46);
+  assert.equal(occurrence.endSlot, 48);
+});
+
+test("expandEvent ignore une répétition non hebdomadaire avec un avertissement", () => {
+  const event = eventFrom(["DTSTART:20260512T063000", "DTEND:20260512T070000", "RRULE:FREQ=DAILY"]);
+  const result = expandEvent(event, YEAR_2026, "test.ics");
+  assert.equal(result.ignored, true);
+  assert.equal(result.anomalies[0].severity, "warning");
+});
+
+test("expandEvent ignore un événement journée entière", () => {
+  const event = eventFrom(["DTSTART;VALUE=DATE:20260512", "DTEND;VALUE=DATE:20260513"]);
+  assert.equal(expandEvent(event, YEAR_2026, "test.ics").ignored, true);
+});
+
+test("expandEvent ignore un événement annulé", () => {
+  const event = eventFrom(["DTSTART:20260512T063000", "DTEND:20260512T070000", "STATUS:CANCELLED"]);
+  assert.equal(expandEvent(event, YEAR_2026, "test.ics").ignored, true);
 });

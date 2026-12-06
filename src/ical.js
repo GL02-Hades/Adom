@@ -297,6 +297,163 @@ function toSlot(dateTime, mode) {
 }
 
 // ----------------------------------------------------------------------------
+// 7. Développement des événements
+// ----------------------------------------------------------------------------
+
+const SLOTS_PER_DAY = 48;
+// Garde-fou : nombre maximal de semaines parcourues pour une répétition sans fin.
+const MAX_WEEKS = 600;
+// Codes des jours dans BYDAY (RFC 5545), dans l'ordre des colonnes PLA.
+const BYDAY_INDEX = { MO: 0, TU: 1, WE: 2, TH: 3, FR: 4, SA: 5, SU: 6 };
+
+/**
+ * Découpe une règle de répétition, ex. "FREQ=WEEKLY;COUNT=3".
+ * @param {string} value
+ * @returns {Object<string, string>}
+ */
+function parseRrule(value) {
+  const rule = {};
+  for (const part of value.split(";")) {
+    const [key, val] = part.split("=");
+    rule[key.toUpperCase()] = val;
+  }
+  return rule;
+}
+
+/**
+ * Liste les dates d'une répétition hebdomadaire (COUNT, UNTIL, BYDAY, INTERVAL).
+ * Les dates sont manipulées en UTC uniquement comme un calendrier, pour éviter
+ * tout décalage lié aux changements d'heure.
+ * @param {{year: number, month: number, day: number}} start Première occurrence.
+ * @param {Object<string, string>} rule
+ * @param {{year: number}} options
+ * @returns {{year: number, month: number, day: number}[]}
+ */
+function expandWeekly(start, rule, options) {
+  const interval = Number(rule.INTERVAL || 1);
+  const count = rule.COUNT ? Number(rule.COUNT) : Infinity;
+  // UNTIL est inclus ; seule sa partie date (AAAAMMJJ) nous intéresse.
+  const untilUtc = rule.UNTIL
+    ? Date.UTC(Number(rule.UNTIL.slice(0, 4)), Number(rule.UNTIL.slice(4, 6)) - 1, Number(rule.UNTIL.slice(6, 8)))
+    : Infinity;
+
+  const startUtc = Date.UTC(start.year, start.month - 1, start.day);
+  const startDay = (new Date(startUtc).getUTCDay() + 6) % 7;
+  const mondayUtc = startUtc - startDay * DAY_MS;
+  const days = rule.BYDAY
+    ? rule.BYDAY.split(",")
+        .map((code) => BYDAY_INDEX[code.slice(-2).toUpperCase()])
+        .filter((day) => day !== undefined)
+        .sort((a, b) => a - b)
+    : [startDay];
+
+  const dates = [];
+  for (let weekIndex = 0; weekIndex < MAX_WEEKS; weekIndex += interval) {
+    for (const day of days) {
+      const utc = mondayUtc + (weekIndex * 7 + day) * DAY_MS;
+      if (utc < startUtc) {
+        continue; // un jour de BYDAY situé avant la première occurrence
+      }
+      const date = new Date(utc);
+      const current = { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
+      // On s'arrête à COUNT, à UNTIL, ou une fois l'année demandée dépassée.
+      if (dates.length >= count || utc > untilUtc || isoWeek(current.year, current.month, current.day).weekYear > options.year) {
+        return dates;
+      }
+      dates.push(current);
+    }
+  }
+  return dates;
+}
+
+/**
+ * Développe un événement en occurrences : une par jour où il a lieu, dans
+ * l'année et la plage de semaines demandées (options --year, --from, --to).
+ * Les événements que le CDC demande d'écarter sont signalés par un avertissement.
+ * @param {IcsEvent} event
+ * @param {{year: number, fromWeek: number, toWeek: number}} options
+ * @param {string} filePath Utilisé dans les anomalies.
+ * @returns {{occurrences: Object[], rounded: boolean, ignored: boolean, anomalies: Object[]}}
+ */
+function expandEvent(event, options, filePath) {
+  const props = event.properties;
+  const ignore = (message) => ({
+    occurrences: [],
+    rounded: false,
+    ignored: true,
+    anomalies: [makeAnomaly("warning", filePath, message, event.line)],
+  });
+
+  if (props.STATUS && props.STATUS.value.toUpperCase() === "CANCELLED") {
+    return ignore("cancelled event ignored");
+  }
+  if (!props.DTSTART || !props.DTEND) {
+    return ignore("event without DTSTART or DTEND ignored");
+  }
+
+  const start = parseIcsDateTime(props.DTSTART);
+  const end = parseIcsDateTime(props.DTEND);
+  if (start === null || end === null) {
+    return ignore("unreadable date, event ignored");
+  }
+  if (start.allDay || end.allDay) {
+    return ignore("all-day event ignored");
+  }
+
+  const startSlot = toSlot(start, "start");
+  const endSlot = toSlot(end, "end");
+
+  // Un fichier PLA découpe les jours : l'événement doit finir le même jour,
+  // ou exactement à minuit le lendemain (créneau 48).
+  const daysBetween =
+    (Date.UTC(end.year, end.month - 1, end.day) - Date.UTC(start.year, start.month - 1, start.day)) / DAY_MS;
+  let lastSlot;
+  if (daysBetween === 0) {
+    lastSlot = endSlot.slot;
+  } else if (daysBetween === 1 && endSlot.slot === 0) {
+    lastSlot = SLOTS_PER_DAY;
+  } else {
+    return ignore("event spanning several days ignored");
+  }
+  if (lastSlot <= startSlot.slot) {
+    return ignore("event without duration ignored");
+  }
+
+  let dates = [start];
+  if (props.RRULE) {
+    const rule = parseRrule(props.RRULE.value);
+    if ((rule.FREQ || "").toUpperCase() !== "WEEKLY") {
+      return ignore(`non-weekly recurrence ignored (FREQ=${rule.FREQ})`);
+    }
+    dates = expandWeekly(start, rule, options);
+  }
+
+  const occurrences = [];
+  for (const date of dates) {
+    const { weekYear, week, day } = isoWeek(date.year, date.month, date.day);
+    if (weekYear !== options.year || week < options.fromWeek || week > options.toWeek) {
+      continue;
+    }
+    occurrences.push({
+      week,
+      day,
+      startSlot: startSlot.slot,
+      endSlot: lastSlot,
+      summary: props.SUMMARY ? props.SUMMARY.value : "",
+      location: props.LOCATION ? props.LOCATION.value : "",
+    });
+  }
+
+  return {
+    occurrences,
+    rounded: startSlot.rounded || endSlot.rounded,
+    ignored: false,
+    anomalies: [],
+  };
+}
+
+
+// ----------------------------------------------------------------------------
 // API publique
 // ----------------------------------------------------------------------------
 
@@ -308,4 +465,6 @@ module.exports = {
   parseIcsDateTime,
   isoWeek,
   toSlot,
+  parseRrule,
+  expandEvent,
 };
