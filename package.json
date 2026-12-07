@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node src/cli.js",
-    "check": "node --check src/cli.js && node --check src/pla.js && node --check test/pla.test.js",
+    "check": "node --check src/cli.js && node --check src/pla.js && node --check src/ical.js && node --check test/pla.test.js && node --check test/ical.test.js",
     "test": "node --test",
     "validate:data": "node src/cli.js validate data_SujetA"
   },
