@@ -851,6 +851,84 @@ function foldLine(line) {
   return parts.join(`${CRLF} `);
 }
 
+// 13. Export : construction des événements VEVENT (EF6)
+
+const UID_DOMAIN = "adom-tiloint";
+const UNAVAILABLE_LABEL_RE = /^indisponible\b/i;
+
+/**
+ * Formate une date JS en date-heure UTC iCalendar (AAAAMMJJTHHMMSSZ).
+ * @param {Date} date
+ * @returns {string}
+ */
+function formatUtcStamp(date) {
+  return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+}
+
+/**
+ * Restreint la période d'un planning à la plage de semaines demandée.
+ * @param {{firstWeek:number, lastWeek:number}} period
+ * @param {number} fromWeek
+ * @param {number} toWeek
+ * @returns {{start:number, end:number}|null} null si hors plage
+ */
+function clipPeriod(period, fromWeek, toWeek) {
+  const start = Math.max(period.firstWeek, fromWeek);
+  const end = Math.min(period.lastWeek, toWeek);
+  return start <= end ? { start, end } : null;
+}
+
+/**
+ * Calcule le résumé et le lieu d'une intervention selon le type de planning.
+ * @param {object} planning
+ * @param {string} label libellé de la case
+ * @returns {{summary:string, location:string|null}}
+ */
+function describeIntervention(planning, label) {
+  if (planning.type === "worker") {
+    return { summary: `${planning.person.role} – ${label}`, location: null };
+  }
+  return { summary: label, location: planning.person.address };
+}
+
+/**
+ * Construit les VEVENT d'un planning : un événement par intervention,
+ * répété chaque semaine de la période (RRULE COUNT).
+ * @param {object} planning planning lu par parsePlaFile
+ * @param {{year:number, fromWeek:number, toWeek:number, now:Date}} options
+ * @returns {string[]} un bloc VEVENT (lignes CRLF, pliées) par intervention
+ */
+function buildEvents(planning, options) {
+  const { year, fromWeek, toWeek, now } = options;
+  const weeks = clipPeriod(planning.period, fromWeek, toWeek);
+  if (!weeks) return [];
+  const stamp = formatUtcStamp(now);
+  const owner = planning.person.normalized.replace(/[^a-z0-9]+/g, "-");
+  const description = `Planning ${planning.source.fileName}, semaines S${weeks.start} à S${weeks.end}`;
+
+  return groupInterventions(planning.slots).map((item) => {
+    const { summary, location } = describeIntervention(planning, item.label);
+    const category = UNAVAILABLE_LABEL_RE.test(item.label) ? "Indisponible" : "Intervention";
+    const lines = [
+      "BEGIN:VEVENT",
+      `UID:${owner}-${year}-S${weeks.start}-J${item.day}-C${item.startSlot}@${UID_DOMAIN}`,
+      `DTSTAMP:${stamp}`,
+      `DTSTART:${slotToIcsDateTime(year, weeks.start, item.day, item.startSlot)}`,
+      `DTEND:${slotToIcsDateTime(year, weeks.start, item.day, item.endSlot)}`,
+      `RRULE:FREQ=WEEKLY;COUNT=${weeks.end - weeks.start + 1}`,
+      `SUMMARY:${escapeIcsText(summary)}`,
+    ];
+    if (location) lines.push(`LOCATION:${escapeIcsText(location)}`);
+    lines.push(`CATEGORIES:${category}`);
+    lines.push(`DESCRIPTION:${escapeIcsText(description)}`);
+    lines.push("END:VEVENT");
+    return lines.map(foldLine).join(CRLF);
+  });
+}
+
+
+
+
 
 // ----------------------------------------------------------------------------
 // API publique
@@ -877,5 +955,6 @@ module.exports = {
   groupInterventions,
   slotToIcsDateTime, 
   escapeIcsText, 
-  foldLine
+  foldLine,
+  buildEvents
 };

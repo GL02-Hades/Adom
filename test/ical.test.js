@@ -21,7 +21,7 @@ const { parsePlaFile } = require("../src/pla");
 const {
   parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, isoWeekToDate, toSlot, expandEvent,
   makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles, 
-  groupInterventions, slotToIcsDateTime, escapeIcsText, foldLine,
+  groupInterventions, slotToIcsDateTime, escapeIcsText, foldLine, buildEvents,
 } = require("../src/ical");
 
 
@@ -486,4 +486,64 @@ test("foldLine : ligne longue avec accents -> 75 octets max, réversible", () =>
     if (i > 0) assert.ok(piece.startsWith(" "));
   });
   assert.equal(folded.split("\r\n ").join(""), line);
+});
+
+// 13. Export : événements VEVENT (EF6)
+
+const NOW = new Date(Date.UTC(2026, 11, 7, 17, 30, 0));
+const EXPORT_OPTIONS = { year: 2026, fromWeek: 1, toWeek: 53, now: NOW };
+
+function fakePlanning(type) {
+  const slots = emptySlots();
+  slots[13][0] = "M. Jeannot";
+  slots[14][0] = "M. Jeannot";
+  slots[20][2] = "Indisponible (Formation)";
+  const person = type === "worker"
+    ? { raw: "M. Champs -- Infirmière", normalized: "m champs", name: "M. Champs", role: "Infirmière" }
+    : { raw: "M. Jeannot", normalized: "m jeannot", civility: "M.", name: "Jeannot",
+      address: "5, rue Parnas, 99117 Tiloint" };
+  return {
+    type,
+    source: { path: "x", fileName: "S20_22_Int_Champs.pla" },
+    period: { firstWeek: 20, lastWeek: 22 },
+    person,
+    slots,
+  };
+}
+
+test("buildEvents : intervenant -> un VEVENT répété par intervention", () => {
+  const events = buildEvents(fakePlanning("worker"), EXPORT_OPTIONS);
+  assert.equal(events.length, 2);
+  const first = events[0].split("\r\n");
+  assert.equal(first[0], "BEGIN:VEVENT");
+  assert.ok(first.includes("DTSTAMP:20261207T173000Z"));
+  assert.ok(first.includes("DTSTART:20260511T063000"));
+  assert.ok(first.includes("DTEND:20260511T073000"));
+  assert.ok(first.includes("RRULE:FREQ=WEEKLY;COUNT=3"));
+  assert.ok(first.includes("SUMMARY:Infirmière – M. Jeannot"));
+  assert.ok(first.includes("CATEGORIES:Intervention"));
+  assert.ok(!first.some((line) => line.startsWith("LOCATION:")));
+  assert.equal(first[first.length - 1], "END:VEVENT");
+  assert.ok(events[1].includes("CATEGORIES:Indisponible"));
+  assert.ok(events[1].includes("DTSTART:20260513T100000"));
+});
+
+test("buildEvents : domicile -> adresse échappée dans LOCATION", () => {
+  const lines = buildEvents(fakePlanning("home"), EXPORT_OPTIONS)[0].split("\r\n");
+  assert.ok(lines.includes("SUMMARY:M. Jeannot"));
+  assert.ok(lines.includes("LOCATION:5\\, rue Parnas\\, 99117 Tiloint"));
+});
+
+test("buildEvents : la plage de semaines coupe la période", () => {
+  const clipped = buildEvents(fakePlanning("worker"), { ...EXPORT_OPTIONS, fromWeek: 21, toWeek: 30 });
+  assert.ok(clipped[0].includes("DTSTART:20260518T063000"));
+  assert.ok(clipped[0].includes("RRULE:FREQ=WEEKLY;COUNT=2"));
+  assert.deepEqual(buildEvents(fakePlanning("worker"), { ...EXPORT_OPTIONS, fromWeek: 23 }), []);
+});
+
+test("buildEvents : UID uniques et suffixés par @adom-tiloint", () => {
+  const uids = buildEvents(fakePlanning("worker"), EXPORT_OPTIONS)
+    .map((event) => event.split("\r\n").find((line) => line.startsWith("UID:")));
+  assert.equal(new Set(uids).size, uids.length);
+  uids.forEach((uid) => assert.ok(uid.endsWith("@adom-tiloint")));
 });
