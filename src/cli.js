@@ -15,7 +15,7 @@
 const { program } = require("@caporal/core");
 const pkg = require("../package.json");
 const { validatePaths } = require("./pla");
-const { importIcs, writePlaFiles } = require("./ical");
+const { importIcs, writePlaFiles, exportIcs, writeIcsFile } = require("./ical");
 
 /**
  * Formate l'emplacement d'une anomalie : fichier:ligne:colonne.
@@ -161,7 +161,67 @@ program
     }
   });
 
+program
+  .command("export-ics", "Export the planning of a worker or a client as an iCalendar file (EF6)")
+  .argument("<paths...>", "PLA files or directories (scanned recursively)")
+  .option("--worker <worker>", 'Worker name, e.g. "M. Champs" or "M. Champs -- Infirmière"')
+  .option("--client <client>", 'Client name, e.g. "M. Jeannot"')
+  .option("--output <file>", "iCalendar (.ics) file to write", { required: true })
+  .option("--year <year>", "Year of the plannings (default: current year)")
+  .option("--from <week>", "First ISO week to export (default: 1)")
+  .option("--to <week>", "Last ISO week to export (default: 52)")
+  .option("--force", "Overwrite an existing .ics file")
+  .action(({ args, options }) => {
+    // Sans --year, on prend l'année en cours, signalée par un message.
+    let year = toNumber(options.year);
+    if (year === undefined) {
+      year = new Date().getFullYear();
+      console.log(`Info: no --year given, using current year ${year}.`);
+    }
 
+    const result = exportIcs(args.paths, {
+      worker: options.worker,
+      client: options.client,
+      year,
+      fromWeek: toNumber(options.from),
+      toWeek: toNumber(options.to),
+    });
+
+    // Écriture du fichier seulement si un calendrier a été produit.
+    let anomalies = result.anomalies;
+    let written = null;
+    if (result.content !== null) {
+      const output = writeIcsFile(result.content, options.output, { force: options.force });
+      written = output.written;
+      anomalies = [...anomalies, ...output.anomalies];
+    }
+
+    // Détail des anomalies, puis fichier écrit.
+    for (const item of anomalies) {
+      console.log(`${formatLocation(item)} – ${item.message}`);
+    }
+    if (anomalies.length > 0) {
+      console.log("");
+    }
+    if (written) {
+      console.log(`Written: ${written}`);
+    }
+
+    // Bilan de l'export.
+    const { plannings, events } = result.summary;
+    console.log("");
+    console.log(
+      `Summary: ${plannings} planning file(s) used, ${events} event(s) exported; ` +
+        `${written ? 1 : 0} iCalendar file written.`,
+    );
+
+    // Code retour 1 dès qu'une erreur est présente.
+    if (anomalies.some((item) => item.severity === "error")) {
+      process.exitCode = 1;
+    }
+  });
+
+  
 // Sans commande explicite, on affiche l'aide.
 program.action(async ({ program: instance }) => {
   await instance.run(["help"]);

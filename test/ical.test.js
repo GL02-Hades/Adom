@@ -19,8 +19,10 @@ const os = require("node:os");
 const { parsePlaFile } = require("../src/pla");
 
 const {
-  parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, toSlot, expandEvent,
-  makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles,
+  parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, isoWeekToDate, toSlot, expandEvent,
+  makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles, 
+  groupInterventions, slotToIcsDateTime, escapeIcsText, foldLine, buildEvents, buildCalendar, exportIcs,
+  writeIcsFile
 } = require("../src/ical");
 
 
@@ -393,3 +395,280 @@ test("writePlaFiles n'écrase pas un fichier existant sans force", () => {
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
+// ----------------------------------------------------------------------------
+// 10. Export : semaine ISO -> date (EF6)
+// ----------------------------------------------------------------------------
+
+test("isoWeekToDate donne le lundi de la semaine 21 de 2026 (exemple du CDC)", () => {
+  assert.deepEqual(isoWeekToDate(2026, 21, 0), { year: 2026, month: 5, day: 18 });
+});
+
+test("isoWeekToDate gère les semaines à cheval sur deux années", () => {
+  assert.deepEqual(isoWeekToDate(2026, 1, 0), { year: 2025, month: 12, day: 29 });
+  assert.deepEqual(isoWeekToDate(2026, 53, 4), { year: 2027, month: 1, day: 1 });
+});
+
+test("isoWeekToDate est l'inverse de isoWeek", () => {
+  for (const [week, day] of [[1, 0], [20, 1], [52, 6]]) {
+    const date = isoWeekToDate(2026, week, day);
+    assert.deepEqual(isoWeek(date.year, date.month, date.day), { weekYear: 2026, week, day });
+  }
+});
+
+// 11. Export : regroupement en interventions (EF6)
+
+function emptySlots() {
+  return Array.from({ length: 48 }, () => Array(7).fill("vide"));
+}
+
+test("groupInterventions : grille vide -> aucune intervention", () => {
+  assert.deepEqual(groupInterventions(emptySlots()), []);
+});
+
+test("groupInterventions : créneaux consécutifs identiques -> une intervention", () => {
+  const slots = emptySlots();
+  slots[13][0] = "M. Jeannot";
+  slots[14][0] = "M. Jeannot";
+  assert.deepEqual(groupInterventions(slots), [
+    { day: 0, startSlot: 13, endSlot: 15, label: "M. Jeannot" },
+  ]);
+});
+
+test("groupInterventions : libellé normalisé, coupure par vide ou autre libellé", () => {
+  const slots = emptySlots();
+  slots[10][2] = "M. Jeannot";
+  slots[11][2] = "  m.  jeannot ";
+  slots[12][2] = "Mme Durand";
+  slots[14][2] = "Mme Durand";
+  assert.deepEqual(groupInterventions(slots), [
+    { day: 2, startSlot: 10, endSlot: 12, label: "M. Jeannot" },
+    { day: 2, startSlot: 12, endSlot: 13, label: "Mme Durand" },
+    { day: 2, startSlot: 14, endSlot: 15, label: "Mme Durand" },
+  ]);
+});
+
+test("groupInterventions : dernier créneau du jour -> endSlot 48 (minuit)", () => {
+  const slots = emptySlots();
+  slots[47][6] = "Garde";
+  assert.deepEqual(groupInterventions(slots), [
+    { day: 6, startSlot: 47, endSlot: 48, label: "Garde" },
+  ]);
+});
+
+// 12. Export : formatage iCalendar (EF6)
+
+test("slotToIcsDateTime : lundi S21 créneau 13 -> 06h30", () => {
+  assert.equal(slotToIcsDateTime(2026, 21, 0, 13), "20260518T063000");
+});
+
+test("slotToIcsDateTime : créneau 48 -> 00h00 le lendemain (même en fin d'année)", () => {
+  assert.equal(slotToIcsDateTime(2026, 21, 6, 48), "20260525T000000");
+  assert.equal(slotToIcsDateTime(2026, 53, 6, 48), "20270104T000000");
+});
+
+test("escapeIcsText : antislash, point-virgule, virgule, retour à la ligne", () => {
+  assert.equal(
+    escapeIcsText("5, rue Parnas; Tiloint\\A\nB"),
+    "5\\, rue Parnas\\; Tiloint\\\\A\\nB",
+  );
+});
+
+test("foldLine : ligne courte inchangée", () => {
+  assert.equal(foldLine("SUMMARY:Tournée matin"), "SUMMARY:Tournée matin");
+});
+
+test("foldLine : ligne longue avec accents -> 75 octets max, réversible", () => {
+  const line = `DESCRIPTION:${"é".repeat(100)}`;
+  const folded = foldLine(line);
+  const pieces = folded.split("\r\n");
+  assert.ok(pieces.length > 1);
+  pieces.forEach((piece, i) => {
+    assert.ok(Buffer.byteLength(piece, "utf8") <= 75);
+    if (i > 0) assert.ok(piece.startsWith(" "));
+  });
+  assert.equal(folded.split("\r\n ").join(""), line);
+});
+
+// 13. Export : événements VEVENT (EF6)
+
+const NOW = new Date(Date.UTC(2026, 11, 7, 17, 30, 0));
+const EXPORT_OPTIONS = { year: 2026, fromWeek: 1, toWeek: 53, now: NOW };
+
+function fakePlanning(type) {
+  const slots = emptySlots();
+  const label = type === "worker" ? "M. Jeannot (5, rue Parnas, 99117 Tiloint)" : "Soins (C. Gross)";
+  slots[13][0] = label;
+  slots[14][0] = label;
+  slots[20][2] = "Indisponible (Formation)";
+  const person = type === "worker"
+    ? { raw: "M. Champs", normalized: "m champs", name: "M. Champs", role: "Infirmière" }
+    : { raw: "M Jeannot", normalized: "m jeannot", civility: "M", name: "Jeannot",
+      address: "5, rue Parnas, 99117 Tiloint" };
+  return {
+    type,
+    source: { path: "x", fileName: "S20_22_Int_Champs.pla" },
+    period: { firstWeek: 20, lastWeek: 22 },
+    person,
+    slots,
+  };
+}
+
+test("buildEvents : intervenant -> un VEVENT répété par intervention", () => {
+  const events = buildEvents(fakePlanning("worker"), EXPORT_OPTIONS);
+  assert.equal(events.length, 2);
+  const first = events[0].split("\r\n");
+  assert.equal(first[0], "BEGIN:VEVENT");
+  assert.ok(first.includes("DTSTAMP:20261207T173000Z"));
+  assert.ok(first.includes("DTSTART:20260511T063000"));
+  assert.ok(first.includes("DTEND:20260511T073000"));
+  assert.ok(first.includes("RRULE:FREQ=WEEKLY;COUNT=3"));
+  assert.ok(first.includes("SUMMARY:Infirmière – M. Jeannot"));
+  assert.ok(first.includes("CATEGORIES:Intervention"));
+  assert.ok(first.includes("LOCATION:5\\, rue Parnas\\, 99117 Tiloint"));
+  assert.equal(first[first.length - 1], "END:VEVENT");
+  assert.ok(events[1].includes("CATEGORIES:Indisponible"));
+  assert.ok(events[1].includes("DTSTART:20260513T100000"));
+  assert.ok(events[1].includes("SUMMARY:Indisponible (Formation)"));
+  assert.ok(!events[1].includes("LOCATION:"));
+});
+
+test("buildEvents : domicile -> adresse échappée dans LOCATION", () => {
+  const lines = buildEvents(fakePlanning("home"), EXPORT_OPTIONS)[0].split("\r\n");
+  assert.ok(lines.includes("SUMMARY:Soins (C. Gross)"));
+  assert.ok(lines.includes("LOCATION:5\\, rue Parnas\\, 99117 Tiloint"));
+});
+
+test("buildEvents : la plage de semaines coupe la période", () => {
+  const clipped = buildEvents(fakePlanning("worker"), { ...EXPORT_OPTIONS, fromWeek: 21, toWeek: 30 });
+  assert.ok(clipped[0].includes("DTSTART:20260518T063000"));
+  assert.ok(clipped[0].includes("RRULE:FREQ=WEEKLY;COUNT=2"));
+  assert.deepEqual(buildEvents(fakePlanning("worker"), { ...EXPORT_OPTIONS, fromWeek: 23 }), []);
+});
+
+test("buildEvents : UID uniques et suffixés par @adom-tiloint", () => {
+  const uids = buildEvents(fakePlanning("worker"), EXPORT_OPTIONS)
+    .map((event) => event.split("\r\n").find((line) => line.startsWith("UID:")));
+  assert.equal(new Set(uids).size, uids.length);
+  uids.forEach((uid) => assert.ok(uid.endsWith("@adom-tiloint")));
+});
+
+// 14. Export : calendrier VCALENDAR (EF6)
+
+test("buildCalendar : sans événement -> calendrier vide mais valide", () => {
+  assert.equal(
+    buildCalendar("Planning M. Champs", []),
+    [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Adom Tiloint//Plannings 1.0//FR",
+      "CALSCALE:GREGORIAN",
+      "METHOD:PUBLISH",
+      "X-WR-CALNAME:Planning M. Champs",
+      "END:VCALENDAR",
+      "",
+    ].join("\r\n"),
+  );
+});
+
+test("buildCalendar : événements entre l'en-tête et END, nom échappé", () => {
+  const events = buildEvents(fakePlanning("worker"), EXPORT_OPTIONS);
+  const ics = buildCalendar("Champs, Infirmière", events);
+  const lines = ics.split("\r\n");
+  assert.ok(lines.includes("X-WR-CALNAME:Champs\\, Infirmière"));
+  assert.equal(lines.filter((line) => line === "BEGIN:VEVENT").length, 2);
+  assert.ok(ics.indexOf("BEGIN:VEVENT") > ics.indexOf("METHOD:PUBLISH"));
+  assert.ok(ics.endsWith("END:VEVENT\r\nEND:VCALENDAR\r\n"));
+});
+
+// 15. Export : fonction principale (EF6)
+
+/**
+ * Crée un dossier temporaire contenant un planning PLA de M. Champs (S20) :
+ * un rendez-vous le mardi de 6h30 à 7h30.
+ * @returns {string} chemin du dossier
+ */
+function exportFixture() {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const filePath = path.join(directory, plaFileName(WORKER, 20, 20));
+  fs.writeFileSync(filePath, renderPla(WORKER, gridsWithOneEvent(20).get(20)), "utf8");
+  return directory;
+}
+
+const EXPORT_WORKER = { worker: "M. Champs", year: 2026, now: NOW };
+
+test("exportIcs : intervenant trouvé -> calendrier avec ses interventions", () => {
+  const directory = exportFixture();
+  const result = exportIcs([directory], EXPORT_WORKER);
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  assert.deepEqual(result.anomalies, []);
+  assert.deepEqual(result.summary, { plannings: 1, events: 1 });
+  assert.ok(result.content.includes("X-WR-CALNAME:Planning M. Champs -- Infirmière"));
+  assert.ok(result.content.includes("DTSTART:20260512T063000"));
+  assert.ok(result.content.includes("RRULE:FREQ=WEEKLY;COUNT=1"));
+});
+
+test("exportIcs : intervenant inconnu -> erreur listant les personnes connues", () => {
+  const directory = exportFixture();
+  const result = exportIcs([directory], { ...EXPORT_WORKER, worker: "M. Chmps" });
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  assert.equal(result.content, null);
+  const error = result.anomalies.find((item) => item.severity === "error");
+  assert.ok(error.message.includes("M. Champs"));
+});
+
+test("exportIcs : options invalides -> erreur sans calendrier", () => {
+  const both = exportIcs(["x"], { ...EXPORT_WORKER, client: "M. Jeannot" });
+  const none = exportIcs(["x"], { year: 2026 });
+  const range = exportIcs(["x"], { ...EXPORT_WORKER, fromWeek: 30, toWeek: 10 });
+  for (const result of [both, none, range]) {
+    assert.equal(result.content, null);
+    assert.equal(result.anomalies[0].severity, "error");
+  }
+});
+
+test("exportIcs : aucune intervention dans la plage -> calendrier vide + avertissement", () => {
+  const directory = exportFixture();
+  const result = exportIcs([directory], { ...EXPORT_WORKER, fromWeek: 21, toWeek: 30 });
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  assert.ok(result.content.startsWith("BEGIN:VCALENDAR"));
+  assert.ok(!result.content.includes("BEGIN:VEVENT"));
+  assert.equal(result.summary.events, 0);
+  assert.equal(result.anomalies[0].severity, "warning");
+});
+
+// 16. Export : écriture du fichier .ics (EF6)
+
+test("writeIcsFile : écrit le fichier et crée le dossier manquant", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const target = path.join(directory, "exports", "champs.ics");
+  const content = buildCalendar("Planning M. Champs", []);
+
+  const result = writeIcsFile(content, target);
+  const written = fs.readFileSync(target, "utf8");
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  assert.deepEqual(result.anomalies, []);
+  assert.equal(result.written, target);
+  assert.equal(written, content);
+});
+
+test("writeIcsFile : n'écrase pas sans force, écrase avec force", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const target = path.join(directory, "champs.ics");
+  fs.writeFileSync(target, "ancien", "utf8");
+
+  const refused = writeIcsFile("nouveau", target);
+  const afterRefused = fs.readFileSync(target, "utf8");
+  const forced = writeIcsFile("nouveau", target, { force: true });
+  const afterForced = fs.readFileSync(target, "utf8");
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  assert.equal(refused.written, null);
+  assert.equal(refused.anomalies[0].severity, "error");
+  assert.equal(afterRefused, "ancien");
+  assert.equal(forced.written, target);
+  assert.equal(afterForced, "nouveau");
+});
