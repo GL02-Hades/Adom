@@ -1043,6 +1043,35 @@ function exportIcs(paths, options = {}) {
   return { content, anomalies, summary: { plannings: plannings.length, events: events.length } };
 }
 
+// 16. Export : écriture du fichier .ics (EF6)
+
+/**
+ * Écrit le calendrier sur le disque. N'écrase pas un fichier existant sans
+ * l'option force. Crée le dossier de destination si besoin.
+ * @param {string} content contenu iCalendar produit par exportIcs
+ * @param {string} outputPath chemin du fichier .ics à écrire
+ * @param {{force?: boolean}} [options]
+ * @returns {{written: string|null, anomalies: object[]}}
+ */
+function writeIcsFile(content, outputPath, options = {}) {
+  const target = path.resolve(outputPath);
+  if (fs.existsSync(target) && !options.force) {
+    return {
+      written: null,
+      anomalies: [makeAnomaly("error", target, "file already exists (use --force to overwrite)")],
+    };
+  }
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content, "utf8");
+  } catch (error) {
+    return {
+      written: null,
+      anomalies: [makeAnomaly("error", target, `cannot write file: ${error.message}`)],
+    };
+  }
+  return { written: target, anomalies: [] };
+}
 
 
 
@@ -1075,5 +1104,6 @@ module.exports = {
   foldLine,
   buildEvents,
   buildCalendar,
-  exportIcs
+  exportIcs,
+  writeIcsFile
 };

@@ -21,7 +21,8 @@ const { parsePlaFile } = require("../src/pla");
 const {
   parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, isoWeekToDate, toSlot, expandEvent,
   makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles, 
-  groupInterventions, slotToIcsDateTime, escapeIcsText, foldLine, buildEvents, buildCalendar, exportIcs
+  groupInterventions, slotToIcsDateTime, escapeIcsText, foldLine, buildEvents, buildCalendar, exportIcs,
+  writeIcsFile
 } = require("../src/ical");
 
 
@@ -636,4 +637,38 @@ test("exportIcs : aucune intervention dans la plage -> calendrier vide + avertis
   assert.ok(!result.content.includes("BEGIN:VEVENT"));
   assert.equal(result.summary.events, 0);
   assert.equal(result.anomalies[0].severity, "warning");
+});
+
+// 16. Export : écriture du fichier .ics (EF6)
+
+test("writeIcsFile : écrit le fichier et crée le dossier manquant", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const target = path.join(directory, "exports", "champs.ics");
+  const content = buildCalendar("Planning M. Champs", []);
+
+  const result = writeIcsFile(content, target);
+  const written = fs.readFileSync(target, "utf8");
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  assert.deepEqual(result.anomalies, []);
+  assert.equal(result.written, target);
+  assert.equal(written, content);
+});
+
+test("writeIcsFile : n'écrase pas sans force, écrase avec force", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const target = path.join(directory, "champs.ics");
+  fs.writeFileSync(target, "ancien", "utf8");
+
+  const refused = writeIcsFile("nouveau", target);
+  const afterRefused = fs.readFileSync(target, "utf8");
+  const forced = writeIcsFile("nouveau", target, { force: true });
+  const afterForced = fs.readFileSync(target, "utf8");
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  assert.equal(refused.written, null);
+  assert.equal(refused.anomalies[0].severity, "error");
+  assert.equal(afterRefused, "ancien");
+  assert.equal(forced.written, target);
+  assert.equal(afterForced, "nouveau");
 });
