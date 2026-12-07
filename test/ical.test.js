@@ -20,7 +20,8 @@ const { parsePlaFile } = require("../src/pla");
 
 const {
   parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, isoWeekToDate, toSlot, expandEvent,
-  makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles, groupInterventions, 
+  makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles, 
+  groupInterventions, slotToIcsDateTime, escapeIcsText, foldLine,
 } = require("../src/ical");
 
 
@@ -451,4 +452,38 @@ test("groupInterventions : dernier créneau du jour -> endSlot 48 (minuit)", () 
   assert.deepEqual(groupInterventions(slots), [
     { day: 6, startSlot: 47, endSlot: 48, label: "Garde" },
   ]);
+});
+
+// 12. Export : formatage iCalendar (EF6)
+
+test("slotToIcsDateTime : lundi S21 créneau 13 -> 06h30", () => {
+  assert.equal(slotToIcsDateTime(2026, 21, 0, 13), "20260518T063000");
+});
+
+test("slotToIcsDateTime : créneau 48 -> 00h00 le lendemain (même en fin d'année)", () => {
+  assert.equal(slotToIcsDateTime(2026, 21, 6, 48), "20260525T000000");
+  assert.equal(slotToIcsDateTime(2026, 53, 6, 48), "20270104T000000");
+});
+
+test("escapeIcsText : antislash, point-virgule, virgule, retour à la ligne", () => {
+  assert.equal(
+    escapeIcsText("5, rue Parnas; Tiloint\\A\nB"),
+    "5\\, rue Parnas\\; Tiloint\\\\A\\nB",
+  );
+});
+
+test("foldLine : ligne courte inchangée", () => {
+  assert.equal(foldLine("SUMMARY:Tournée matin"), "SUMMARY:Tournée matin");
+});
+
+test("foldLine : ligne longue avec accents -> 75 octets max, réversible", () => {
+  const line = `DESCRIPTION:${"é".repeat(100)}`;
+  const folded = foldLine(line);
+  const pieces = folded.split("\r\n");
+  assert.ok(pieces.length > 1);
+  pieces.forEach((piece, i) => {
+    assert.ok(Buffer.byteLength(piece, "utf8") <= 75);
+    if (i > 0) assert.ok(piece.startsWith(" "));
+  });
+  assert.equal(folded.split("\r\n ").join(""), line);
 });

@@ -782,6 +782,74 @@ function groupInterventions(slots) {
   return interventions.map(({ key, ...intervention }) => intervention);
 }
 
+// 12. Export : formatage iCalendar (EF6)
+
+const MAX_LINE_OCTETS = 75;
+
+/**
+ * Complète un nombre sur 2 chiffres.
+ * @param {number} n
+ * @returns {string}
+ */
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+/**
+ * Convertit une position de grille en date-heure iCalendar locale
+ * (AAAAMMJJTHHMMSS, heure flottante). Le créneau 48 (24h00) devient
+ * 00h00 le lendemain.
+ * @param {number} year année ISO
+ * @param {number} week semaine ISO
+ * @param {number} day 0 = lundi ... 6 = dimanche
+ * @param {number} slot 0 à 48
+ * @returns {string}
+ */
+function slotToIcsDateTime(year, week, day, slot) {
+  const isMidnight = slot === SLOTS_PER_DAY;
+  const date = isoWeekToDate(year, week, isMidnight ? day + 1 : day);
+  const minutes = isMidnight ? 0 : slot * SLOT_MINUTES;
+  const hour = Math.floor(minutes / 60);
+  return `${date.year}${pad2(date.month)}${pad2(date.day)}T${pad2(hour)}${pad2(minutes % 60)}00`;
+}
+
+/**
+ * Échappe un texte pour une propriété iCalendar (RFC 5545, 3.3.11).
+ * @param {string} text
+ * @returns {string}
+ */
+function escapeIcsText(text) {
+  return String(text)
+    .replace(/\\/g, "\\\\")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,")
+    .replace(/\r?\n/g, "\\n");
+}
+
+/**
+ * Plie une ligne trop longue : 75 octets maximum par ligne, les lignes
+ * de continuation commencent par un espace. Ne coupe jamais un caractère.
+ * @param {string} line
+ * @returns {string}
+ */
+function foldLine(line) {
+  const parts = [];
+  let current = "";
+  let size = 0;
+  for (const char of line) {
+    const charSize = Buffer.byteLength(char, "utf8");
+    const limit = parts.length === 0 ? MAX_LINE_OCTETS : MAX_LINE_OCTETS - 1;
+    if (size + charSize > limit) {
+      parts.push(current);
+      current = "";
+      size = 0;
+    }
+    current += char;
+    size += charSize;
+  }
+  parts.push(current);
+  return parts.join(`${CRLF} `);
+}
 
 
 // ----------------------------------------------------------------------------
@@ -807,4 +875,7 @@ module.exports = {
   importIcs,
   writePlaFiles,
   groupInterventions,
+  slotToIcsDateTime, 
+  escapeIcsText, 
+  foldLine
 };
