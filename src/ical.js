@@ -878,18 +878,32 @@ function clipPeriod(period, fromWeek, toWeek) {
   return start <= end ? { start, end } : null;
 }
 
+// Case d'intervenant : "Bénéficiaire (Adresse)".
+const WORKER_LABEL_RE = /^(.+?)\s*\((.+)\)$/;
+
 /**
- * Calcule le résumé et le lieu d'une intervention selon le type de planning.
+ * Calcule le résumé et le lieu d'une intervention selon le type de planning :
+ * - domicile : la case telle quelle, lieu = adresse du domicile ;
+ * - intervenant, "Indisponible (...)" : la case telle quelle, sans lieu ;
+ * - intervenant, "Bénéficiaire (Adresse)" : "Fonction – Bénéficiaire", lieu = adresse.
  * @param {object} planning
  * @param {string} label libellé de la case
  * @returns {{summary:string, location:string|null}}
  */
 function describeIntervention(planning, label) {
-  if (planning.type === "worker") {
+  if (planning.type !== "worker") {
+    return { summary: label, location: planning.person.address };
+  }
+  if (UNAVAILABLE_LABEL_RE.test(label)) {
+    return { summary: label, location: null };
+  }
+  const match = WORKER_LABEL_RE.exec(label);
+  if (!match) {
     return { summary: `${planning.person.role} – ${label}`, location: null };
   }
-  return { summary: label, location: planning.person.address };
+  return { summary: `${planning.person.role} – ${match[1]}`, location: match[2].trim() };
 }
+
 
 /**
  * Construit les VEVENT d'un planning : un événement par intervention,

@@ -495,12 +495,13 @@ const EXPORT_OPTIONS = { year: 2026, fromWeek: 1, toWeek: 53, now: NOW };
 
 function fakePlanning(type) {
   const slots = emptySlots();
-  slots[13][0] = "M. Jeannot";
-  slots[14][0] = "M. Jeannot";
+  const label = type === "worker" ? "M. Jeannot (5, rue Parnas, 99117 Tiloint)" : "Soins (C. Gross)";
+  slots[13][0] = label;
+  slots[14][0] = label;
   slots[20][2] = "Indisponible (Formation)";
   const person = type === "worker"
-    ? { raw: "M. Champs -- Infirmière", normalized: "m champs", name: "M. Champs", role: "Infirmière" }
-    : { raw: "M. Jeannot", normalized: "m jeannot", civility: "M.", name: "Jeannot",
+    ? { raw: "M. Champs", normalized: "m champs", name: "M. Champs", role: "Infirmière" }
+    : { raw: "M Jeannot", normalized: "m jeannot", civility: "M", name: "Jeannot",
       address: "5, rue Parnas, 99117 Tiloint" };
   return {
     type,
@@ -522,15 +523,17 @@ test("buildEvents : intervenant -> un VEVENT répété par intervention", () => 
   assert.ok(first.includes("RRULE:FREQ=WEEKLY;COUNT=3"));
   assert.ok(first.includes("SUMMARY:Infirmière – M. Jeannot"));
   assert.ok(first.includes("CATEGORIES:Intervention"));
-  assert.ok(!first.some((line) => line.startsWith("LOCATION:")));
+  assert.ok(first.includes("LOCATION:5\\, rue Parnas\\, 99117 Tiloint"));
   assert.equal(first[first.length - 1], "END:VEVENT");
   assert.ok(events[1].includes("CATEGORIES:Indisponible"));
   assert.ok(events[1].includes("DTSTART:20260513T100000"));
+  assert.ok(events[1].includes("SUMMARY:Indisponible (Formation)"));
+  assert.ok(!events[1].includes("LOCATION:"));
 });
 
 test("buildEvents : domicile -> adresse échappée dans LOCATION", () => {
   const lines = buildEvents(fakePlanning("home"), EXPORT_OPTIONS)[0].split("\r\n");
-  assert.ok(lines.includes("SUMMARY:M. Jeannot"));
+  assert.ok(lines.includes("SUMMARY:Soins (C. Gross)"));
   assert.ok(lines.includes("LOCATION:5\\, rue Parnas\\, 99117 Tiloint"));
 });
 
