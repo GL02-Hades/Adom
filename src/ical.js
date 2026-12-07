@@ -741,7 +741,46 @@ function writePlaFiles(files, outputDir, options = {}) {
 }
 
 
+// 11. Export : regroupement des créneaux en interventions (EF6)
 
+/**
+ * Normalise le libellé d'une case pour comparer deux créneaux :
+ * espaces superflus retirés, casse ignorée.
+ * @param {string} cell
+ * @returns {string}
+ */
+function normalizeLabel(cell) {
+  return String(cell).trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * Regroupe les créneaux consécutifs d'un même jour portant le même libellé
+ * normalisé en une seule intervention. Les cases "vide" sont ignorées.
+ * @param {string[][]} slots grille [48][7] (créneau, jour)
+ * @returns {{day:number, startSlot:number, endSlot:number, label:string}[]}
+ *   endSlot est exclusif (48 = minuit).
+ */
+function groupInterventions(slots) {
+  const interventions = [];
+  for (let day = 0; day < DAY_COUNT; day++) {
+    let current = null;
+    for (let slot = 0; slot < SLOTS_PER_DAY; slot++) {
+      const label = String(slots[slot][day]).trim();
+      const key = normalizeLabel(label);
+      if (current && current.key === key) {
+        current.endSlot = slot + 1;
+        continue;
+      }
+      if (key === EMPTY_CELL) {
+        current = null;
+      } else {
+        current = { key, day, startSlot: slot, endSlot: slot + 1, label };
+        interventions.push(current);
+      }
+    }
+  }
+  return interventions.map(({ key, ...intervention }) => intervention);
+}
 
 
 
@@ -767,4 +806,5 @@ module.exports = {
   plaFileName,
   importIcs,
   writePlaFiles,
+  groupInterventions,
 };

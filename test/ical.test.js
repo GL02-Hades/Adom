@@ -20,7 +20,7 @@ const { parsePlaFile } = require("../src/pla");
 
 const {
   parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, isoWeekToDate, toSlot, expandEvent,
-  makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles,
+  makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles, groupInterventions, 
 } = require("../src/ical");
 
 
@@ -411,4 +411,44 @@ test("isoWeekToDate est l'inverse de isoWeek", () => {
     const date = isoWeekToDate(2026, week, day);
     assert.deepEqual(isoWeek(date.year, date.month, date.day), { weekYear: 2026, week, day });
   }
+});
+
+// 11. Export : regroupement en interventions (EF6)
+
+function emptySlots() {
+  return Array.from({ length: 48 }, () => Array(7).fill("vide"));
+}
+
+test("groupInterventions : grille vide -> aucune intervention", () => {
+  assert.deepEqual(groupInterventions(emptySlots()), []);
+});
+
+test("groupInterventions : créneaux consécutifs identiques -> une intervention", () => {
+  const slots = emptySlots();
+  slots[13][0] = "M. Jeannot";
+  slots[14][0] = "M. Jeannot";
+  assert.deepEqual(groupInterventions(slots), [
+    { day: 0, startSlot: 13, endSlot: 15, label: "M. Jeannot" },
+  ]);
+});
+
+test("groupInterventions : libellé normalisé, coupure par vide ou autre libellé", () => {
+  const slots = emptySlots();
+  slots[10][2] = "M. Jeannot";
+  slots[11][2] = "  m.  jeannot ";
+  slots[12][2] = "Mme Durand";
+  slots[14][2] = "Mme Durand";
+  assert.deepEqual(groupInterventions(slots), [
+    { day: 2, startSlot: 10, endSlot: 12, label: "M. Jeannot" },
+    { day: 2, startSlot: 12, endSlot: 13, label: "Mme Durand" },
+    { day: 2, startSlot: 14, endSlot: 15, label: "Mme Durand" },
+  ]);
+});
+
+test("groupInterventions : dernier créneau du jour -> endSlot 48 (minuit)", () => {
+  const slots = emptySlots();
+  slots[47][6] = "Garde";
+  assert.deepEqual(groupInterventions(slots), [
+    { day: 6, startSlot: 47, endSlot: 48, label: "Garde" },
+  ]);
 });
