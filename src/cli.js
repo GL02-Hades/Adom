@@ -221,7 +221,125 @@ program
     }
   });
 
-  
+// ----------------------------------------------------------------------------
+// EF2 : consultation des plannings
+function formaterHeure(index) {
+  const minutes = index * 30;
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}h${String(minutes % 60).padStart(2, "0")}`;
+}
+
+function filtrerParJour(interventions, jour) {
+  if (!jour) return interventions;
+  const cible = normaliserJour(jour);
+  return interventions.filter((intervention) => normaliserJour(intervention.day) === cible);
+}
+
+function lignesCellule(valeur) {
+  const texte = valeur && valeur !== "vide" ? String(valeur) : "";
+  const separateur = texte.indexOf(" (");
+  return separateur < 0 ? [texte] : [texte.slice(0, separateur), texte.slice(separateur + 1)];
+}
+
+function dessinerTableau(entetes, lignes) {
+  const largeurs = entetes.map((entete, colonne) => Math.max(
+    entete.length,
+    ...lignes.map((ligne) => (ligne[colonne] || []).reduce((max, texte) => Math.max(max, texte.length), 0)),
+  ));
+  const contenu = (cellules) => ` ${cellules.map((texte, index) => String(texte || "").padEnd(largeurs[index])).join(" | ")} `;
+  const regle = largeurs.map((largeur) => "-".repeat(largeur + 2)).join("+");
+  const result = [contenu(entetes), regle];
+  for (const ligne of lignes) {
+    const hauteur = Math.max(...ligne.map((cellule) => cellule.length));
+    for (let physique = 0; physique < hauteur; physique += 1) {
+      result.push(contenu(ligne.map((cellule) => cellule[physique] || "")));
+    }
+  }
+  return result.join("\n");
+}
+
+function formaterTitre(planning, week) {
+  const personne = planning.person || {};
+  const detail = personne.address || personne.role || planning.address || planning.role || "";
+  return `Planning de ${personne.raw || ""}${detail ? ` (${detail})` : ""} - Semaine ${week}`;
+}
+
+function formaterGrille(planning, afficherVides = false, jourFiltre) {
+  const jourValide = jourFiltre ? normaliserJour(jourFiltre) : null;
+  const joursAffiches = jourValide ? JOURS.filter((jour) => jour === jourValide) : JOURS;
+  const colonnes = joursAffiches.map((jour) => JOURS.indexOf(jour));
+  const lignes = [];
+  for (let index = 0; index < planning.slots.length; index += 1) {
+    const cellules = colonnes.map((jour) => lignesCellule(planning.slots[index][jour] || ""));
+    const occupe = cellules.some((cellule) => cellule.some((texte) => texte !== ""));
+    if (!afficherVides && !occupe) continue;
+    lignes.push([[`${formaterHeure(index)}-${formaterHeure(index + 1)}`], ...cellules]);
+  }
+  return dessinerTableau(["Heure", ...joursAffiches], lignes);
+}
+
+function formaterListe(interventions) {
+  if (interventions.length === 0) return "Aucune intervention pour cette semaine.";
+  const elements = interventions.map((item) => ({
+    libelle: `${item.day} ${formaterHeure(item.start)}-${formaterHeure(item.end)}`,
+    texte: item.text,
+  }));
+  const largeur = Math.max(...elements.map((item) => item.libelle.length));
+  return elements.map((item) => `${item.libelle.padEnd(largeur)}  ${item.texte}`).join("\n");
+}
+
+function formaterPlanning(planning, options = {}) {
+  const week = options.week ?? (planning.period && planning.period.firstWeek);
+  const titre = week === undefined ? "" : formaterTitre(planning, week);
+  const corps = options.format === "list"
+    ? formaterListe(filtrerParJour(fusionnerInterventions(planning), options.day))
+    : formaterGrille(planning, Boolean(options.full), options.day);
+  return titre ? `${titre}\n\n${corps}` : corps;
+}
+
+program
+  .command("consult", "Consult a person’s planning (EF2)")
+  .argument("<paths...>", "PLA files or directories (scanned recursively)")
+  .option("--client <name>", "Client name")
+  .option("--worker <name>", "Worker name")
+  .option("--week <week>", "Required ISO week number", { required: true })
+  .option("--format <format>", "Output format: grid or list", { default: "grid" })
+  .option("--day <day>", "Show one weekday only")
+  .option("--full", "Show all 48 half-hour slots")
+  .option("--strict", "Turn warnings into errors")
+  .action(({ args, options }) => {
+    const { client, worker, week: weekValue, format, day, full, strict } = options;
+    const fail = (message) => { console.log(`Error: ${message}`); process.exitCode = 1; };
+    if (Boolean(client) === Boolean(worker)) {
+      fail("Exactly one of --client or --worker must be provided.");
+      return;
+    }
+    if (format !== "grid" && format !== "list") {
+      fail("--format must be grid or list.");
+      return;
+    }
+    if (day && !normaliserJour(day)) {
+      fail(`Unknown day: ${day}. Use one of: ${JOURS.join(", " )}.`);
+      return;
+    }
+    const week = /^\d+$/.test(String(weekValue)) ? Number(weekValue) : Number.NaN;
+    const resultat = consult(args.paths, {
+      person: client || worker,
+      type: client ? "home" : "worker",
+      week,
+      strict,
+    });
+    if (!resultat.ok) {
+      if (resultat.code === "NO_VALID_FILE") {
+        for (const item of resultat.details.anomalies || []) {
+          console.log(`${formatLocation(item)} – ${item.message}`);
+        }
+      }
+      fail(resultat.message);
+      return;
+    }
+    console.log(formaterPlanning(resultat.planning, { format, full, day, week: resultat.week }));
+  });
+
 // Sans commande explicite, on affiche l'aide.
 program.action(async ({ program: instance }) => {
   await instance.run(["help"]);
