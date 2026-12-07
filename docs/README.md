@@ -8,8 +8,8 @@ Adom est un outil en ligne de commande écrit en JavaScript (Node.js) qui traite
 plannings d'intervention produits par PlanInfo. L'interface utilise Caporal.js
 (`@caporal/core`).
 
-Cette documentation couvre pour l'instant **EF1 : lecture et validation des fichiers PLA** et
-**EF7 : import iCalendar**.
+Cette documentation couvre pour l'instant **EF1 : lecture et validation des fichiers PLA**,
+**EF7 : import iCalendar** et **EF6 : export iCalendar**.
 Les autres exigences seront documentées au fur et à mesure.
 
 ## 2. Installation et lancement
@@ -201,8 +201,81 @@ Un fichier PLA existant n'est **jamais écrasé** sans `--force` : une erreur es
   reconnaissance d'un domicile connu dans `SUMMARY`/`LOCATION` dépendent d'EF3 : en attendant,
   toutes les cellules importées sont des cellules `Indisponible (...)`.
 
+## 5. Commande `export-ics` (EF6)
 
-## 5. Architecture
+Exporte le planning d'un intervenant ou d'un bénéficiaire au format iCalendar (`.ics`), pour
+l'importer dans un agenda (Google Agenda, Outlook, Apple Calendrier…).
+
+### Syntaxe
+
+```bash
+adom export-ics <paths...> (--worker "<Nom>" | --client "<Nom>") --output <fichier.ics>
+                [--year <année>] [--from <semaine>] [--to <semaine>] [--force]
+```
+
+- `<paths...>` : un ou plusieurs fichiers `.pla` ou dossiers (parcourus récursivement).
+- `--worker` : l'intervenant, par exemple `"M. Champs"` (la forme `"M. Champs -- Infirmière"` est aussi acceptée).
+- `--client` : le bénéficiaire, par exemple `"M. Jeannot"`.
+- Il faut **exactement une** des deux options `--worker` et `--client`.
+- `--output` (obligatoire) : le fichier `.ics` à écrire (le dossier est créé s'il n'existe pas).
+- `--year` : l'année des plannings. Par défaut, l'année en cours, signalée par un message `Info`.
+- `--from` / `--to` : la plage de semaines ISO à exporter (par défaut 1 à 52).
+- `--force` : autorise l'écrasement d'un fichier `.ics` existant.
+
+Le nom est comparé après normalisation (casse, accents, points et espaces ignorés) :
+`"m champs"` et `"M. Champs"` désignent la même personne.
+
+Exemple, à partir des fichiers produits par l'exemple d'EF7 :
+
+```bash
+node src/cli.js export-ics import --worker "M. Champs" --year 2026 --output exports/champs.ics
+```
+
+```text
+Written: ...\exports\champs.ics
+
+Summary: 4 planning file(s) used, 3 event(s) exported; 1 iCalendar file written.
+```
+
+### Ce que fait l'export
+
+1. **Lecture des plannings** avec EF1. Seuls les fichiers de la personne demandée sont retenus ;
+   un fichier de cette personne qui contient une erreur est ignoré et ses erreurs sont affichées.
+2. **Interventions** : dans chaque fichier, les créneaux consécutifs d'un même jour portant le
+   même libellé (espaces et casse ignorés) forment une seule intervention. Les cases `vide` sont
+   ignorées.
+3. **Répétition** : un fichier PLA vaut pour toute sa période. Chaque intervention donne donc
+   **un seul événement** répété chaque semaine (`RRULE:FREQ=WEEKLY;COUNT=n`), limité à la plage
+   `--from`/`--to`.
+4. **Dates** : le lundi de chaque semaine ISO est calculé à partir de `--year`. Les heures sont
+   écrites en heure locale (heure « flottante », sans fuseau). Une fin à 24h00 est écrite
+   **00h00 le lendemain**.
+5. **Contenu des événements** :
+
+   | Planning | `SUMMARY` | `LOCATION` |
+   |---|---|---|
+   | Intervenant, case `Bénéficiaire (Adresse)` | `Fonction – Bénéficiaire` | l'adresse |
+   | Intervenant, case `Indisponible (...)` | la case telle quelle | aucun |
+   | Domicile, case `Type (Intervenant)` | la case telle quelle | l'adresse du domicile |
+
+   Chaque événement a aussi un `UID` unique (`…@adom-tiloint`), un `DTSTAMP` (date de
+   génération), une catégorie (`Intervention` ou `Indisponible`) et une `DESCRIPTION` qui cite le
+   fichier PLA source et les semaines.
+6. **Format** : le calendrier contient `VERSION:2.0`, `PRODID:-//Adom Tiloint//Plannings 1.0//FR`,
+   `CALSCALE:GREGORIAN`, `METHOD:PUBLISH` et un nom (`X-WR-CALNAME`). Les textes sont échappés
+   (`,` `;` `\` et retours à la ligne) et les lignes de plus de 75 octets sont repliées (RFC 5545).
+
+### Messages et codes retour
+
+- Personne inconnue : erreur qui **liste les personnes connues**, aucun fichier n'est écrit.
+- Aucune intervention dans la plage : un calendrier **valide mais vide** est écrit, avec un avertissement.
+- Un fichier `.ics` existant n'est **jamais écrasé** sans `--force` : une erreur est affichée.
+
+- `0` : export terminé sans erreur (des avertissements restent possibles) ;
+- `1` : au moins une erreur (options invalides, personne inconnue, fichier existant…).
+
+
+## 6. Architecture
 
 Le projet reste volontairement simple, avec trois fichiers de code :
 
@@ -210,7 +283,7 @@ Le projet reste volontairement simple, avec trois fichiers de code :
 |---|---|
 | `src/cli.js` | Interface en ligne de commande (Caporal.js). Affiche les résultats et positionne le code retour. |
 | `src/pla.js` | Cœur métier EF1 : nom de fichier, lecture, parsing, validation, normalisation, chevauchements. |
-| `src/ical.js` | Cœur métier EF7 : lecture iCalendar, dates, créneaux, répétitions, grilles, écriture des fichiers PLA. |
+| `src/ical.js` | Cœur métier EF7 et EF6 : lecture et écriture iCalendar, dates, créneaux, répétitions, grilles, fichiers PLA et `.ics`. |
 
 Cette séparation respecte l'ENF1 : le cœur métier pourra être réutilisé plus tard pour le
 portail web sans passer par la CLI.
@@ -235,7 +308,7 @@ trouver rapidement le bon endroit même sans connaître le JavaScript :
 | 13 | Chevauchement de périodes (`findOverlaps`) |
 | 14 | API publique (`validatePaths`) |
 
-## 6. Tests et vérification
+## 7. Tests et vérification
 
 Le projet utilise uniquement le module intégré `node:test` (aucune dépendance à installer).
 
@@ -263,12 +336,20 @@ Les tests d'EF1 vérifient :
 Si `data_SujetA/` est absent, les tests correspondants sont **ignorés** avec un message
 explicite plutôt que de faire échouer toute la suite.
 
+
 Les tests d'EF7 (`test/ical.test.js`) s'appuient sur deux fichiers iCalendar d'exemple,
 placés dans `test/data/` : `sample.ics` (un événement) et `champs.ics` (quatre événements
 couvrant les cas retenus, arrondis et ignorés). Ils vérifient notamment que les fichiers PLA
 produits sont relus sans erreur par EF1 (ENF2).
 
-## 7. Modèle interne produit par `parsePlaFile`
+
+Les tests d'EF6 (dans le même fichier) vérifient la conversion semaine ISO → date, le
+regroupement des créneaux en interventions, le passage de 24h00 au lendemain, l'échappement et
+le repliement des lignes, le contenu des événements (`RRULE`, `SUMMARY`, `LOCATION`, `UID`),
+l'export complet à partir d'un vrai fichier PLA (personne trouvée, inconnue, options invalides,
+plage sans intervention) et la protection contre l'écrasement.
+
+## 8. Modèle interne produit par `parsePlaFile`
 
 ```js
 {
@@ -288,17 +369,14 @@ produits sont relus sans erreur par EF1 (ENF2).
 La normalisation des identités supprime la casse, les accents, les points des civilités et
 les espaces superflus (dont l'espace avant une parenthèse).
 
-## 8. Limites connues et décisions
+## 9. Limites connues et décisions
 
-Les incohérences et ambiguïtés du cahier des charges rencontrées pour EF1 et EF7, ainsi que les
-décisions prises, sont recensées dans [PROBLEMES_CDC.md](./PROBLEMES_CDC.md).
+Les incohérences et ambiguïtés du cahier des charges rencontrées pour EF1, EF6 et EF7, ainsi que les décisions prises, sont recensées dans [PROBLEMES_CDC.md](./PROBLEMES_CDC.md).
 
-Les tests unitaires couvrent pour l'instant EF1 et EF7. Les tests
-demandés par l'ENF8 pour la détection des conflits (EF3) et l'export iCalendar (EF6)
-seront ajoutés avec ces fonctionnalités.
+Les tests unitaires couvrent pour l'instant EF1, EF6 et EF7. Les tests demandés par l'ENF8 pour
+la détection des conflits (EF3) seront ajoutés avec cette fonctionnalité.
 
-## 9. Suite du projet
+## 10. Suite du projet
 
 Les prochaines fonctionnalités à implémenter sont EF2 (consultation d'un planning),
-EF3 (détection des conflits), EF4/EF5 (graphiques), EF6 (export iCalendar) ainsi que
-l'option `--verify` d'EF7.
+EF3 (détection des conflits), EF4/EF5 (graphiques) ainsi que l'option `--verify` d'EF7.
