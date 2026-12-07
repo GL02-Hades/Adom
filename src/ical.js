@@ -278,6 +278,24 @@ function isoWeek(year, month, day) {
 }
 
 /**
+ * Inverse de isoWeek() : donne la date d'un jour d'une semaine ISO.
+ * Le 4 janvier est toujours en semaine 1 : on part du lundi de cette semaine,
+ * puis on avance de (semaine - 1) x 7 + jour jours. Par exemple, la semaine 21
+ * de 2026 commence le lundi 18/05/2026 (CDC, annexe C).
+ * @param {number} year Année ISO de la semaine.
+ * @param {number} week 1 à 53
+ * @param {number} day 0 = lundi ... 6 = dimanche
+ * @returns {{year: number, month: number, day: number}}
+ */
+function isoWeekToDate(year, week, day) {
+  const january4 = new Date(Date.UTC(year, 0, 4));
+  const mondayOfWeek1 = january4.getTime() - ((january4.getUTCDay() + 6) % 7) * DAY_MS;
+  const date = new Date(mondayOfWeek1 + ((week - 1) * 7 + day) * DAY_MS);
+
+  return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
+}
+
+/**
  * Convertit une date-heure lue par parseIcsDateTime() en créneau PLA.
  * Une heure qui ne tombe pas sur une demi-heure est arrondie : vers le bas pour
  * un début, vers le haut pour une fin, afin que l'intervention soit couverte
@@ -738,6 +756,7 @@ module.exports = {
   parseIcsFile,
   parseIcsDateTime,
   isoWeek,
+  isoWeekToDate,
   toSlot,
   parseRrule,
   expandEvent,

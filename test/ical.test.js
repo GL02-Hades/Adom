@@ -19,7 +19,7 @@ const os = require("node:os");
 const { parsePlaFile } = require("../src/pla");
 
 const {
-  parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, toSlot, expandEvent,
+  parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, isoWeekToDate, toSlot, expandEvent,
   makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles,
 } = require("../src/ical");
 
@@ -393,3 +393,22 @@ test("writePlaFiles n'écrase pas un fichier existant sans force", () => {
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
+// ----------------------------------------------------------------------------
+// 10. Export : semaine ISO -> date (EF6)
+// ----------------------------------------------------------------------------
+
+test("isoWeekToDate donne le lundi de la semaine 21 de 2026 (exemple du CDC)", () => {
+  assert.deepEqual(isoWeekToDate(2026, 21, 0), { year: 2026, month: 5, day: 18 });
+});
+
+test("isoWeekToDate gère les semaines à cheval sur deux années", () => {
+  assert.deepEqual(isoWeekToDate(2026, 1, 0), { year: 2025, month: 12, day: 29 });
+  assert.deepEqual(isoWeekToDate(2026, 53, 4), { year: 2027, month: 1, day: 1 });
+});
+
+test("isoWeekToDate est l'inverse de isoWeek", () => {
+  for (const [week, day] of [[1, 0], [20, 1], [52, 6]]) {
+    const date = isoWeekToDate(2026, week, day);
+    assert.deepEqual(isoWeek(date.year, date.month, date.day), { weekYear: 2026, week, day });
+  }
+});
