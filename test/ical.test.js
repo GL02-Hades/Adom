@@ -21,7 +21,7 @@ const { parsePlaFile } = require("../src/pla");
 const {
   parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, isoWeekToDate, toSlot, expandEvent,
   makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles, 
-  groupInterventions, slotToIcsDateTime, escapeIcsText, foldLine, buildEvents,
+  groupInterventions, slotToIcsDateTime, escapeIcsText, foldLine, buildEvents, buildCalendar,
 } = require("../src/ical");
 
 
@@ -546,4 +546,32 @@ test("buildEvents : UID uniques et suffixés par @adom-tiloint", () => {
     .map((event) => event.split("\r\n").find((line) => line.startsWith("UID:")));
   assert.equal(new Set(uids).size, uids.length);
   uids.forEach((uid) => assert.ok(uid.endsWith("@adom-tiloint")));
+});
+
+// 14. Export : calendrier VCALENDAR (EF6)
+
+test("buildCalendar : sans événement -> calendrier vide mais valide", () => {
+  assert.equal(
+    buildCalendar("Planning M. Champs", []),
+    [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Adom Tiloint//Plannings 1.0//FR",
+      "CALSCALE:GREGORIAN",
+      "METHOD:PUBLISH",
+      "X-WR-CALNAME:Planning M. Champs",
+      "END:VCALENDAR",
+      "",
+    ].join("\r\n"),
+  );
+});
+
+test("buildCalendar : événements entre l'en-tête et END, nom échappé", () => {
+  const events = buildEvents(fakePlanning("worker"), EXPORT_OPTIONS);
+  const ics = buildCalendar("Champs, Infirmière", events);
+  const lines = ics.split("\r\n");
+  assert.ok(lines.includes("X-WR-CALNAME:Champs\\, Infirmière"));
+  assert.equal(lines.filter((line) => line === "BEGIN:VEVENT").length, 2);
+  assert.ok(ics.indexOf("BEGIN:VEVENT") > ics.indexOf("METHOD:PUBLISH"));
+  assert.ok(ics.endsWith("END:VEVENT\r\nEND:VCALENDAR\r\n"));
 });

@@ -926,6 +926,28 @@ function buildEvents(planning, options) {
   });
 }
 
+// 14. Export : construction du calendrier VCALENDAR (EF6)
+
+const PRODID = "-//Adom Tiloint//Plannings 1.0//FR";
+
+/**
+ * Assemble un calendrier iCalendar complet (RFC 5545) à partir de VEVENT.
+ * Produit un calendrier valide même sans événement.
+ * @param {string} name nom affiché du calendrier (X-WR-CALNAME)
+ * @param {string[]} events blocs VEVENT produits par buildEvents
+ * @returns {string} contenu du fichier .ics, terminé par CRLF
+ */
+function buildCalendar(name, events) {
+  const header = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    `PRODID:${PRODID}`,
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    `X-WR-CALNAME:${escapeIcsText(name)}`,
+  ].map(foldLine);
+  return [...header, ...events, "END:VCALENDAR"].join(CRLF) + CRLF;
+}
 
 
 
@@ -956,5 +978,6 @@ module.exports = {
   slotToIcsDateTime, 
   escapeIcsText, 
   foldLine,
-  buildEvents
+  buildEvents,
+  buildCalendar
 };
