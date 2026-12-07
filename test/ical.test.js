@@ -1,0 +1,395 @@
+"use strict";
+
+// ============================================================================
+// Tests unitaires du cœur métier EF7 : lecture des fichiers iCalendar.
+//
+// Ces tests utilisent uniquement le module intégré "node:test" : aucune
+// dépendance à installer. Ils s'appuient sur le fichier d'exemple
+// test/data/sample.ics (ENF8).
+//
+// Lancer les tests : npm test
+// ============================================================================
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+const fs = require("node:fs");
+const os = require("node:os");
+const { parsePlaFile } = require("../src/pla");
+
+const {
+  parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, toSlot, expandEvent,
+  makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles,
+} = require("../src/ical");
+
+
+const SAMPLE_FILE = path.join(__dirname, "data", "sample.ics");
+
+// ----------------------------------------------------------------------------
+// 1. Lecture des lignes
+// ----------------------------------------------------------------------------
+
+test("unfoldLines recolle une ligne repliée", () => {
+  const lines = unfoldLines("SUMMARY:M. Jean\r\n not\r\n");
+
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].text, "SUMMARY:M. Jeannot");
+  assert.equal(lines[0].number, 1);
+});
+
+// ----------------------------------------------------------------------------
+// 2. Analyse d'un fichier valide
+// ----------------------------------------------------------------------------
+
+test("parseIcsFile lit l'événement du fichier d'exemple", () => {
+  const result = parseIcsFile(SAMPLE_FILE);
+
+  assert.equal(result.events.length, 1);
+  assert.deepEqual(result.anomalies, []);
+
+  const properties = result.events[0].properties;
+  assert.equal(properties.DTSTART.value, "20260512T063000");
+  assert.equal(properties.DTEND.value, "20260512T070000");
+  assert.equal(properties.SUMMARY.value, "M. Jeannot (5, rue Parnas, 99117 Tiloint)");
+  assert.equal(properties.RRULE.value, "FREQ=WEEKLY");
+});
+
+// ----------------------------------------------------------------------------
+// 3. Cas d'erreur (exigés par EF7)
+// ----------------------------------------------------------------------------
+
+test("un fichier sans BEGIN:VCALENDAR produit une erreur", () => {
+  const result = parseIcsContent("BEGIN:VEVENT\r\nEND:VEVENT\r\n", "bad.ics");
+
+  assert.equal(result.events.length, 0);
+  assert.equal(result.anomalies.length, 1);
+  assert.equal(result.anomalies[0].severity, "error");
+});
+
+test("un fichier sans VEVENT produit un avertissement", () => {
+  const result = parseIcsContent("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", "empty.ics");
+
+  assert.equal(result.events.length, 0);
+  assert.equal(result.anomalies[0].severity, "warning");
+});
+
+test("un fichier introuvable est signalé sans lever d'exception", () => {
+  const result = parseIcsFile("does-not-exist.ics");
+
+  assert.equal(result.events.length, 0);
+  assert.equal(result.anomalies[0].severity, "error");
+});
+
+// ----------------------------------------------------------------------------
+// 4. Dates et heures
+// ----------------------------------------------------------------------------
+
+test("parseIcsDateTime lit une heure locale", () => {
+  const result = parseIcsDateTime({ params: {}, value: "20260512T063000" });
+  assert.deepEqual(result, { allDay: false, year: 2026, month: 5, day: 12, hour: 6, minute: 30 });
+});
+
+test("parseIcsDateTime convertit une heure UTC en heure d'été française", () => {
+  const result = parseIcsDateTime({ params: {}, value: "20260512T043000Z" });
+  assert.deepEqual(result, { allDay: false, year: 2026, month: 5, day: 12, hour: 6, minute: 30 });
+});
+
+test("parseIcsDateTime convertit une heure UTC en heure d'hiver française", () => {
+  const result = parseIcsDateTime({ params: {}, value: "20260115T053000Z" });
+  assert.deepEqual(result, { allDay: false, year: 2026, month: 1, day: 15, hour: 6, minute: 30 });
+});
+
+test("parseIcsDateTime reconnaît un événement journée entière", () => {
+  assert.deepEqual(parseIcsDateTime({ params: { VALUE: "DATE" }, value: "20260512" }), { allDay: true });
+  assert.deepEqual(parseIcsDateTime({ params: {}, value: "20260512" }), { allDay: true });
+});
+
+test("parseIcsDateTime renvoie null pour une valeur illisible", () => {
+  assert.equal(parseIcsDateTime({ params: {}, value: "demain matin" }), null);
+});
+
+// ----------------------------------------------------------------------------
+// 5. Créneaux
+// ----------------------------------------------------------------------------
+
+test("isoWeek donne la semaine ISO et le jour (exemple du CDC)", () => {
+  // Annexe C du CDC : le lundi de la semaine 21 de 2026 est le 18/05/2026.
+  assert.deepEqual(isoWeek(2026, 5, 18), { weekYear: 2026, week: 21, day: 0 });
+  assert.deepEqual(isoWeek(2026, 5, 12), { weekYear: 2026, week: 20, day: 1 });
+});
+
+test("isoWeek gère les semaines à cheval sur deux années", () => {
+  assert.deepEqual(isoWeek(2026, 1, 1), { weekYear: 2026, week: 1, day: 3 });
+  assert.deepEqual(isoWeek(2027, 1, 1), { weekYear: 2026, week: 53, day: 4 });
+});
+
+test("toSlot convertit 6h30 en créneau 13 sans arrondi", () => {
+  const dateTime = { year: 2026, month: 5, day: 12, hour: 6, minute: 30 };
+  assert.deepEqual(toSlot(dateTime, "start"), {
+    weekYear: 2026, week: 20, day: 1, slot: 13, rounded: false,
+  });
+});
+
+test("toSlot arrondit un début vers le bas et une fin vers le haut", () => {
+  const dateTime = { year: 2026, month: 5, day: 12, hour: 6, minute: 40 };
+  assert.equal(toSlot(dateTime, "start").slot, 13);
+  assert.equal(toSlot(dateTime, "end").slot, 14);
+  assert.equal(toSlot(dateTime, "start").rounded, true);
+});
+
+test("toSlot donne le créneau 48 pour une fin arrondie à minuit", () => {
+  const dateTime = { year: 2026, month: 5, day: 12, hour: 23, minute: 45 };
+  assert.equal(toSlot(dateTime, "end").slot, 48);
+});
+
+// ----------------------------------------------------------------------------
+// 6. Développement des événements
+// ----------------------------------------------------------------------------
+
+const YEAR_2026 = { year: 2026, fromWeek: 1, toWeek: 53 };
+
+/**
+ * Construit un événement à partir de ses lignes, en passant par le vrai parser.
+ * @param {string[]} lines
+ */
+function eventFrom(lines) {
+  const content = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", ...lines, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  return parseIcsContent(content, "test.ics").events[0];
+}
+
+test("expandEvent donne une occurrence pour un événement simple", () => {
+  const event = eventFrom(["DTSTART:20260512T063000", "DTEND:20260512T070000", "SUMMARY:M. Jeannot"]);
+  const result = expandEvent(event, YEAR_2026, "test.ics");
+
+  assert.equal(result.ignored, false);
+  assert.deepEqual(result.occurrences, [
+    { week: 20, day: 1, startSlot: 13, endSlot: 14, summary: "M. Jeannot", location: "" },
+  ]);
+});
+
+test("expandEvent développe une répétition hebdomadaire avec COUNT", () => {
+  const event = eventFrom(["DTSTART:20260512T063000", "DTEND:20260512T070000", "RRULE:FREQ=WEEKLY;COUNT=3"]);
+  const weeks = expandEvent(event, YEAR_2026, "test.ics").occurrences.map((item) => item.week);
+  assert.deepEqual(weeks, [20, 21, 22]);
+});
+
+test("expandEvent gère BYDAY (plusieurs jours par semaine)", () => {
+  const event = eventFrom([
+    "DTSTART:20260518T063000", "DTEND:20260518T070000", "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4",
+  ]);
+  const result = expandEvent(event, YEAR_2026, "test.ics").occurrences.map((item) => [item.week, item.day]);
+  assert.deepEqual(result, [[21, 0], [21, 2], [22, 0], [22, 2]]);
+});
+
+test("expandEvent s'arrête à la date UNTIL incluse", () => {
+  const event = eventFrom([
+    "DTSTART:20260518T063000", "DTEND:20260518T070000", "RRULE:FREQ=WEEKLY;UNTIL=20260601",
+  ]);
+  const weeks = expandEvent(event, YEAR_2026, "test.ics").occurrences.map((item) => item.week);
+  assert.deepEqual(weeks, [21, 22, 23]);
+});
+
+test("expandEvent ne garde que la plage de semaines demandée", () => {
+  const event = eventFrom(["DTSTART:20260512T063000", "DTEND:20260512T070000", "RRULE:FREQ=WEEKLY;COUNT=3"]);
+  const options = { year: 2026, fromWeek: 21, toWeek: 21 };
+  const weeks = expandEvent(event, options, "test.ics").occurrences.map((item) => item.week);
+  assert.deepEqual(weeks, [21]);
+});
+
+test("expandEvent accepte une fin à minuit le lendemain (créneau 48)", () => {
+  const event = eventFrom(["DTSTART:20260512T230000", "DTEND:20260513T000000"]);
+  const [occurrence] = expandEvent(event, YEAR_2026, "test.ics").occurrences;
+  assert.equal(occurrence.startSlot, 46);
+  assert.equal(occurrence.endSlot, 48);
+});
+
+test("expandEvent ignore une répétition non hebdomadaire avec un avertissement", () => {
+  const event = eventFrom(["DTSTART:20260512T063000", "DTEND:20260512T070000", "RRULE:FREQ=DAILY"]);
+  const result = expandEvent(event, YEAR_2026, "test.ics");
+  assert.equal(result.ignored, true);
+  assert.equal(result.anomalies[0].severity, "warning");
+});
+
+test("expandEvent ignore un événement journée entière", () => {
+  const event = eventFrom(["DTSTART;VALUE=DATE:20260512", "DTEND;VALUE=DATE:20260513"]);
+  assert.equal(expandEvent(event, YEAR_2026, "test.ics").ignored, true);
+});
+
+test("expandEvent ignore un événement annulé", () => {
+  const event = eventFrom(["DTSTART:20260512T063000", "DTEND:20260512T070000", "STATUS:CANCELLED"]);
+  assert.equal(expandEvent(event, YEAR_2026, "test.ics").ignored, true);
+});
+
+// ----------------------------------------------------------------------------
+// 7. Grilles hebdomadaires
+// ----------------------------------------------------------------------------
+
+test("makeUnavailableCell produit une cellule Indisponible conforme à la grammaire", () => {
+  assert.equal(makeUnavailableCell("Formation continue"), "Indisponible (Formation continue)");
+  assert.equal(makeUnavailableCell("RDV : Dr. Martin (cabinet)"), "Indisponible (RDV Dr. Martin cabinet)");
+  assert.equal(makeUnavailableCell(""), "Indisponible (Agenda)");
+});
+
+test("buildWeekGrids place une occurrence sur ses créneaux", () => {
+  const occurrences = [{ week: 20, day: 1, startSlot: 13, endSlot: 15, summary: "Formation", location: "" }];
+  const { grids, anomalies } = buildWeekGrids(occurrences, "test.ics");
+  const grid = grids.get(20);
+
+  assert.equal(grid.length, 48);
+  assert.equal(grid[13][1], "Indisponible (Formation)");
+  assert.equal(grid[14][1], "Indisponible (Formation)");
+  assert.equal(grid[15][1], "vide");
+  assert.equal(grid[13][0], "vide");
+  assert.deepEqual(anomalies, []);
+});
+
+test("buildWeekGrids crée une grille par semaine", () => {
+  const occurrences = [
+    { week: 20, day: 1, startSlot: 13, endSlot: 14, summary: "A", location: "" },
+    { week: 21, day: 1, startSlot: 13, endSlot: 14, summary: "A", location: "" },
+  ];
+  const { grids } = buildWeekGrids(occurrences, "test.ics");
+  assert.deepEqual([...grids.keys()], [20, 21]);
+});
+
+test("buildWeekGrids garde le premier événement en cas de conflit et avertit", () => {
+  const occurrences = [
+    { week: 20, day: 1, startSlot: 13, endSlot: 15, summary: "Premier", location: "" },
+    { week: 20, day: 1, startSlot: 14, endSlot: 16, summary: "Second", location: "" },
+  ];
+  const { grids, anomalies } = buildWeekGrids(occurrences, "test.ics");
+  const grid = grids.get(20);
+
+  assert.equal(grid[14][1], "Indisponible (Premier)");
+  assert.equal(grid[15][1], "Indisponible (Second)");
+  assert.equal(anomalies.length, 1);
+  assert.equal(anomalies[0].severity, "warning");
+});
+
+// ----------------------------------------------------------------------------
+// 8. Fichiers PLA produits
+// ----------------------------------------------------------------------------
+
+const WORKER = "M. Champs -- Infirmière";
+
+/**
+ * Grille d'une semaine contenant un seul rendez-vous le mardi de 6h30 à 7h30.
+ * @param {number} week
+ */
+function gridsWithOneEvent(week) {
+  const occurrences = [{ week, day: 1, startSlot: 13, endSlot: 15, summary: "RDV : Dr. Martin (cabinet)", location: "" }];
+  return buildWeekGrids(occurrences, "test.ics").grids;
+}
+
+test("groupPeriods regroupe les semaines identiques et complète avec des semaines vides", () => {
+  const periods = groupPeriods(gridsWithOneEvent(20), 18, 22);
+  const weeks = periods.map((period) => [period.firstWeek, period.lastWeek]);
+  assert.deepEqual(weeks, [[18, 19], [20, 20], [21, 22]]);
+});
+
+test("groupPeriods fusionne deux semaines consécutives identiques", () => {
+  const grids = gridsWithOneEvent(20);
+  grids.set(21, gridsWithOneEvent(21).get(21));
+  const weeks = groupPeriods(grids, 20, 21).map((period) => [period.firstWeek, period.lastWeek]);
+  assert.deepEqual(weeks, [[20, 21]]);
+});
+
+test("renderPla écrit 50 lignes CRLF au format PlanInfo", () => {
+  const text = renderPla(WORKER, gridsWithOneEvent(20).get(20));
+  const lines = text.split("\r\n");
+
+  assert.equal(lines.pop(), ""); // le fichier se termine par CRLF
+  assert.equal(lines.length, 50);
+  assert.equal(lines[0], "### M. Champs -- Infirmière");
+  assert.equal(lines[1], "lundi;mardi;mercredi;jeudi;vendredi;samedi;dimanche");
+  // Ligne 16 = créneau 13 (06h30), le mardi est la 2e cellule.
+  assert.equal(lines[15].split(";")[1], "Indisponible (RDV Dr. Martin cabinet)");
+});
+
+test("plaFileName suit la convention de nommage du CDC", () => {
+  assert.equal(plaFileName(WORKER, 1, 19), "S1_19_Int_Champs.pla");
+  assert.equal(plaFileName("C. Gross -- Infirmière", 20, 20), "S20_Int_Gross.pla");
+  assert.equal(plaFileName("É. Léger -- Kiné", 21, 52), "S21_52_Int_Leger.pla");
+});
+
+test("un fichier PLA produit est relu sans erreur par EF1 (ENF2)", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const filePath = path.join(directory, plaFileName(WORKER, 20, 20));
+  fs.writeFileSync(filePath, renderPla(WORKER, gridsWithOneEvent(20).get(20)), "utf8");
+
+  const result = parsePlaFile(filePath);
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  const errors = result.anomalies.filter((item) => item.severity === "error");
+  assert.deepEqual(errors, []);
+  assert.equal(result.planning.type, "worker");
+  assert.deepEqual(result.planning.period, { firstWeek: 20, lastWeek: 20 });
+});
+
+// ----------------------------------------------------------------------------
+// 9. Import complet (EF7)
+// ----------------------------------------------------------------------------
+
+const CHAMPS_FILE = path.join(__dirname, "data", "champs.ics");
+const CHAMPS_OPTIONS = { worker: WORKER, year: 2026, fromWeek: 20, toWeek: 24 };
+
+test("importIcs produit le rapport d'import attendu", () => {
+  const { report, anomalies } = importIcs(CHAMPS_FILE, CHAMPS_OPTIONS);
+
+  assert.deepEqual(report, { read: 4, retained: 2, ignored: 2, rounded: 1 });
+  // Journée entière et répétition quotidienne : deux avertissements, aucune erreur.
+  assert.equal(anomalies.filter((item) => item.severity === "warning").length, 2);
+  assert.equal(anomalies.filter((item) => item.severity === "error").length, 0);
+});
+
+test("importIcs produit un fichier par période de semaines identiques", () => {
+  const { files } = importIcs(CHAMPS_FILE, CHAMPS_OPTIONS);
+  assert.deepEqual(
+    files.map((file) => file.fileName),
+    ["S20_Int_Champs.pla", "S21_Int_Champs.pla", "S22_23_Int_Champs.pla", "S24_Int_Champs.pla"],
+  );
+});
+
+test("importIcs refuse un intervenant mal formé", () => {
+  const result = importIcs(CHAMPS_FILE, { ...CHAMPS_OPTIONS, worker: "Champs" });
+  assert.deepEqual(result.files, []);
+  assert.equal(result.anomalies[0].severity, "error");
+});
+
+test("importIcs refuse une plage de semaines invalide", () => {
+  const result = importIcs(CHAMPS_FILE, { ...CHAMPS_OPTIONS, fromWeek: 30, toWeek: 10 });
+  assert.deepEqual(result.files, []);
+  assert.equal(result.anomalies[0].severity, "error");
+});
+
+test("les fichiers écrits par writePlaFiles sont relus sans erreur par EF1 (ENF2)", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const { files } = importIcs(CHAMPS_FILE, CHAMPS_OPTIONS);
+  const { written, anomalies } = writePlaFiles(files, directory);
+
+  assert.deepEqual(anomalies, []);
+  assert.equal(written.length, 4);
+  for (const filePath of written) {
+    const errors = parsePlaFile(filePath).anomalies.filter((item) => item.severity === "error");
+    assert.deepEqual(errors, [], `${path.basename(filePath)} ne doit contenir aucune erreur`);
+  }
+
+  fs.rmSync(directory, { recursive: true, force: true });
+});
+
+test("writePlaFiles n'écrase pas un fichier existant sans force", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const { files } = importIcs(CHAMPS_FILE, CHAMPS_OPTIONS);
+  writePlaFiles(files, directory);
+
+  const second = writePlaFiles(files, directory);
+  assert.equal(second.written.length, 0);
+  assert.equal(second.anomalies[0].severity, "error");
+
+  const forced = writePlaFiles(files, directory, { force: true });
+  assert.equal(forced.written.length, 4);
+
+  fs.rmSync(directory, { recursive: true, force: true });
+});
+

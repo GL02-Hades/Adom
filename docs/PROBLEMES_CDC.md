@@ -1,8 +1,8 @@
-# Problèmes du cahier des charges rencontrés pour EF1
+# Problèmes du cahier des charges rencontrés pour EF1 et EF7
 
 Ce document ne recense que les incohérences, erreurs et ambiguïtés rencontrées lors de
-l'implémentation de **EF1 – Lecture et validation des fichiers PLA**. Les autres exigences
-seront ajoutées au fur et à mesure.
+l'implémentation de **EF1 – Lecture et validation des fichiers PLA** et de
+**EF7 – Import iCalendar**. Les autres exigences seront ajoutées au fur et à mesure.
 
 Légende des types :
 
@@ -60,3 +60,28 @@ Légende des types :
 | L2 | Fusion des créneaux en interventions | Relève d'EF2/EF3/EF4. |
 | L3 | Dates réelles et semaines ISO | Relève d'EF6/EF7 (options `--annee`/`--year`). |
 | L4 | Écriture de fichiers PLA | Relève d'EF7. |
+
+
+## 5. Problèmes rencontrés pour EF7 (import iCalendar)
+
+| # | Type | Réf. | Problème | Décision appliquée |
+|---|---|---|---|---|
+| I1 | Contradiction | EF7 – Entrées / Annexe B | Le dossier de sortie s'appelle `--out` dans EF7 et `--output` dans l'annexe B. | L'option s'appelle **`--output`**, comme dans l'annexe B (exemple concret d'utilisation). |
+| I2 | Contradiction | EF7 – Entrées, Traitements, Sorties / Annexe B | L'option de vérification s'appelle `--validate`, puis `--verifier` dans EF7, et `--verify` dans l'annexe B. | Le nom retenu est **`--verify`** (annexe B). L'option n'est pas encore implémentée (voir L5). |
+| I3 | Contradiction | Conventions communes / EF6, EF7, Annexe B | L'année est passée avec `--annee` dans les conventions et `--year` ailleurs. | L'option s'appelle **`--year`**. |
+| I4 | Ambiguïté | EF7 – Sorties | Le rapport doit compter les événements « arrondis », sans préciser le sens de l'arrondi. | Le **début est arrondi vers le bas** et la **fin vers le haut** à la demi-heure, pour que l'intervention soit couverte en entier. |
+| I5 | Erreur de grammaire | Fichier PLA d'intervenant – `indisponible` | `Indisponible (mot *(SP mot))` n'autorise que des mots, alors qu'un `SUMMARY` peut contenir n'importe quel texte (`:`, `(`, `;`, `,`…), ce qui produirait un fichier PLA invalide. | Les caractères interdits sont **remplacés par des espaces** ; un `SUMMARY` vide donne `Indisponible (Agenda)`. |
+| I6 | Ambiguïté | EF7 – Gestion des erreurs | Le comportement face à un fichier PLA déjà présent dans le dossier de sortie n'est pas précisé (EF4 et EF6 prévoient `--force`). | Un fichier existant **n'est jamais écrasé sans `--force`** : erreur, les autres fichiers sont écrits. |
+| I7 | Ambiguïté | EF7 – Traitements | Un événement qui s'étend sur plusieurs jours n'est pas traité, alors qu'une cellule PLA ne couvre qu'un jour. | L'événement est **ignoré avec un avertissement**, sauf s'il finit exactement à minuit le lendemain (créneau 48). |
+| I8 | Ambiguïté | EF7 – Postconditions | « Un fichier par période de semaines identiques » ne dit pas quoi faire des semaines de la plage sans événement. | Ces semaines sont écrites avec des cellules **`vide`**, pour couvrir toute la plage. Si aucun événement n'est retenu, **aucun fichier** n'est écrit (avertissement). |
+| I9 | Ambiguïté | EF7 – Sorties | Les notions d'événement « retenu » et « ignoré » ne sont pas définies. | **Retenu** : au moins une occurrence dans la plage demandée. **Ignoré** : tous les autres, y compris hors de la plage. |
+| I10 | Ambiguïté | EF7 – Sorties | Le nom des fichiers produits est donné par un exemple (`S1_19_Int_Champs.pla`), sans règle. | Le nom utilise le **dernier mot du nom de l'intervenant**, sans accents ni caractères spéciaux, comme dans le jeu de données (`S20_Int_Gross.pla`). |
+| I11 | Ambiguïté | Formats – import iCalendar | Seule la conversion des heures UTC (`Z`) est décrite ; le paramètre `TZID` (autre fuseau) n'est pas évoqué. | Une heure avec `TZID` est lue comme une **heure locale française**. |
+
+## 6. Points volontairement laissés de côté pour EF7
+
+| # | Sujet | Raison |
+|---|---|---|
+| L5 | Option `--verify` et reconnaissance d'un domicile connu (`SUMMARY`, `LOCATION`) | Dépend d'EF3 (détection des conflits). En attendant, toutes les cellules importées sont `Indisponible (...)`. |
+| L6 | Propriété `DURATION` (à la place de `DTEND`) | Non citée par le CDC : un événement sans `DTEND` est ignoré avec un avertissement. |
+| L7 | Exceptions de répétition (`EXDATE`) | Non citées par le CDC : elles ne sont pas prises en compte. |

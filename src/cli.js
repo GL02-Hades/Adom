@@ -5,7 +5,7 @@
 // Interface en ligne de commande (CLI) du projet Adom.
 //
 // Ce fichier ne contient aucune règle métier : il se contente d'appeler le
-// cœur du projet (src/pla.js) et d'afficher le résultat.
+// cœur du projet (src/pla.js, src/ical.js) et d'afficher le résultat.
 // Les messages utilisateur sont en anglais, conformément à l'ENF5 du CDC.
 //
 // Voir docs/README.md pour l'utilisation et docs/PROBLEMES_CDC.md pour les
@@ -15,6 +15,7 @@
 const { program } = require("@caporal/core");
 const pkg = require("../package.json");
 const { validatePaths } = require("./pla");
+const { importIcs, writePlaFiles } = require("./ical");
 
 /**
  * Formate l'emplacement d'une anomalie : fichier:ligne:colonne.
@@ -45,6 +46,16 @@ function formatStatus(file) {
     return `OK (${file.warnings} warning(s))`;
   }
   return "OK";
+}
+
+/**
+ * Convertit une option numérique de la ligne de commande.
+ * Renvoie undefined si l'option est absente, pour garder la valeur par défaut.
+ * @param {string|number|undefined} value
+ * @returns {number|undefined}
+ */
+function toNumber(value) {
+  return value === undefined ? undefined : Number(value);
 }
 
 program
@@ -90,6 +101,66 @@ program
       process.exitCode = 1;
     }
   });
+
+
+program
+  .command("import-ics", "Import an iCalendar agenda as worker PLA plannings (EF7)")
+  .argument("<file>", "iCalendar (.ics) file to import")
+  .option("--worker <worker>", 'Worker as "Name -- Function", e.g. "M. Champs -- Infirmière"', { required: true })
+  .option("--output <dir>", "Directory where the PLA files are written", { required: true })
+  .option("--year <year>", "Year of the agenda (default: current year)")
+  .option("--from <week>", "First ISO week to import (default: 1)")
+  .option("--to <week>", "Last ISO week to import (default: 52)")
+  .option("--force", "Overwrite existing PLA files")
+  .action(({ args, options }) => {
+    // Sans --year, le CDC demande l'année en cours, signalée par un message.
+    let year = toNumber(options.year);
+    if (year === undefined) {
+      year = new Date().getFullYear();
+      console.log(`Info: no --year given, using current year ${year}.`);
+    }
+
+    const result = importIcs(args.file, {
+      worker: options.worker,
+      year,
+      fromWeek: toNumber(options.from),
+      toWeek: toNumber(options.to),
+    });
+
+    // Écriture des fichiers seulement si l'import en a produit.
+    let anomalies = result.anomalies;
+    let written = [];
+    if (result.files.length > 0) {
+      const output = writePlaFiles(result.files, options.output, { force: options.force });
+      written = output.written;
+      anomalies = [...anomalies, ...output.anomalies];
+    }
+
+    // Détail des anomalies, puis fichiers écrits.
+    for (const item of anomalies) {
+      console.log(`${formatLocation(item)} – ${item.message}`);
+    }
+    if (anomalies.length > 0) {
+      console.log("");
+    }
+    for (const filePath of written) {
+      console.log(`Written: ${filePath}`);
+    }
+
+    // Rapport d'import (CDC, EF7) : lus, retenus, ignorés, arrondis.
+    const { read, retained, ignored, rounded } = result.report;
+    console.log("");
+    console.log(
+      `Summary: ${read} event(s) read, ${retained} retained, ${ignored} ignored, ` +
+        `${rounded} rounded; ${written.length} PLA file(s) written.`,
+    );
+
+    // Code retour 1 dès qu'une erreur est présente.
+    if (anomalies.some((item) => item.severity === "error")) {
+      process.exitCode = 1;
+    }
+  });
+
 
 // Sans commande explicite, on affiche l'aide.
 program.action(async ({ program: instance }) => {

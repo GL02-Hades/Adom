@@ -8,8 +8,9 @@ Adom est un outil en ligne de commande écrit en JavaScript (Node.js) qui traite
 plannings d'intervention produits par PlanInfo. L'interface utilise Caporal.js
 (`@caporal/core`).
 
-Cette documentation couvre pour l'instant **EF1 : lecture et validation des fichiers PLA**.
-Les autres exigences (EF2 à EF7) seront documentées au fur et à mesure.
+Cette documentation couvre pour l'instant **EF1 : lecture et validation des fichiers PLA** et
+**EF7 : import iCalendar**.
+Les autres exigences seront documentées au fur et à mesure.
 
 ## 2. Installation et lancement
 
@@ -118,14 +119,98 @@ Summary: 6 file(s), 4 OK, 1 with warnings, 1 with errors.
 
 Un fichier invalide n'interrompt pas le traitement des autres fichiers (ENF6).
 
-## 4. Architecture
+## 4. Commande `import-ics` (EF7)
 
-Le projet reste volontairement simple, avec deux fichiers de code :
+Importe l'agenda iCalendar (`.ics`) d'un professionnel libéral et le convertit en plannings
+d'intervenant au format PLA.
+
+### Syntaxe
+
+```bash
+adom import-ics <file> --worker "<Nom> -- <Fonction>" --output <dossier>
+                [--year <année>] [--from <semaine>] [--to <semaine>] [--force]
+```
+
+- `<file>` : le fichier `.ics` à importer.
+- `--worker` (obligatoire) : l'intervenant, au format `Nom -- Fonction` (il devient l'en-tête des fichiers PLA).
+- `--output` (obligatoire) : le dossier où écrire les fichiers PLA (créé s'il n'existe pas).
+- `--year` : l'année de l'agenda. Par défaut, l'année en cours, signalée par un message `Info`.
+- `--from` / `--to` : la plage de semaines ISO à importer (par défaut 1 à 52).
+- `--force` : autorise l'écrasement de fichiers PLA existants.
+
+Exemple, avec le fichier de test fourni :
+
+```bash
+node src/cli.js import-ics test/data/champs.ics --worker "M. Champs -- Infirmière" --year 2026 --from 20 --to 24 --output import
+```
+
+```text
+test/data/champs.ics:17 – all-day event ignored
+test/data/champs.ics:23 – non-weekly recurrence ignored (FREQ=DAILY)
+
+Written: import\S20_Int_Champs.pla
+Written: import\S21_Int_Champs.pla
+Written: import\S22_23_Int_Champs.pla
+Written: import\S24_Int_Champs.pla
+
+Summary: 4 event(s) read, 2 retained, 2 ignored, 1 rounded; 4 PLA file(s) written.
+```
+
+Les fichiers produits peuvent être vérifiés avec EF1 : `node src/cli.js validate import`.
+
+### Ce que fait l'import
+
+1. **Lecture du fichier** : les lignes repliées (RFC 5545) sont recollées, le BOM est ignoré.
+   Un fichier sans `BEGIN:VCALENDAR` est une erreur ; un fichier sans événement, un avertissement.
+2. **Dates** : `DTSTART` et `DTEND` sont lues en heure locale ; une heure UTC (suffixe `Z`) est
+   convertie en heure française (été comme hiver).
+3. **Créneaux** : chaque date est convertie en semaine ISO, jour (lundi à dimanche) et créneau
+   de 30 min. Une heure qui ne tombe pas sur une demi-heure est **arrondie** : début vers le bas,
+   fin vers le haut.
+4. **Répétitions** : `RRULE:FREQ=WEEKLY` est développée semaine par semaine (`COUNT`, `UNTIL`,
+   `BYDAY`, `INTERVAL`).
+5. **Événements ignorés**, avec un avertissement : journée entière, répétition non hebdomadaire,
+   événement sur plusieurs jours (sauf fin à minuit le lendemain), sans `DTSTART` ou `DTEND`.
+   Un événement annulé (`STATUS:CANCELLED`) est aussi ignoré.
+6. **Cellules** : chaque créneau occupé devient `Indisponible (SUMMARY)`. Les caractères interdits
+   par la grammaire du CDC sont remplacés par des espaces.
+7. **Conflits** : si deux événements tombent sur le même créneau, le premier est gardé, avec
+   un avertissement.
+8. **Fichiers PLA** : un fichier par période de semaines identiques, nommé
+   `S<début>(_<fin>)?_Int_<Nom>.pla`. Les semaines sans événement sont écrites avec des cellules
+   `vide`, pour couvrir toute la plage demandée. Chaque fichier respecte le format PlanInfo et
+   est relu sans erreur par EF1 (ENF2).
+
+### Rapport et codes retour
+
+Le bilan final reprend le rapport d'import demandé par le CDC :
+
+- **read** : événements lus dans le fichier ;
+- **retained** : événements ayant au moins une occurrence dans la plage de semaines ;
+- **ignored** : tous les autres (écartés, ou hors de la plage) ;
+- **rounded** : événements retenus dont l'heure a dû être arrondie.
+
+Un fichier PLA existant n'est **jamais écrasé** sans `--force` : une erreur est affichée.
+
+- `0` : import terminé sans erreur (des avertissements restent possibles) ;
+- `1` : au moins une erreur (options invalides, fichier illisible ou non iCalendar, fichier existant…).
+
+### Pas encore implémenté
+
+- L'option `--verify` (vérification de compatibilité avec les plannings de domicile) et la
+  reconnaissance d'un domicile connu dans `SUMMARY`/`LOCATION` dépendent d'EF3 : en attendant,
+  toutes les cellules importées sont des cellules `Indisponible (...)`.
+
+
+## 5. Architecture
+
+Le projet reste volontairement simple, avec trois fichiers de code :
 
 | Fichier | Rôle |
 |---|---|
 | `src/cli.js` | Interface en ligne de commande (Caporal.js). Affiche les résultats et positionne le code retour. |
 | `src/pla.js` | Cœur métier EF1 : nom de fichier, lecture, parsing, validation, normalisation, chevauchements. |
+| `src/ical.js` | Cœur métier EF7 : lecture iCalendar, dates, créneaux, répétitions, grilles, écriture des fichiers PLA. |
 
 Cette séparation respecte l'ENF1 : le cœur métier pourra être réutilisé plus tard pour le
 portail web sans passer par la CLI.
@@ -150,7 +235,7 @@ trouver rapidement le bon endroit même sans connaître le JavaScript :
 | 13 | Chevauchement de périodes (`findOverlaps`) |
 | 14 | API publique (`validatePaths`) |
 
-## 5. Tests et vérification
+## 6. Tests et vérification
 
 Le projet utilise uniquement le module intégré `node:test` (aucune dépendance à installer).
 
@@ -167,7 +252,7 @@ data_SujetA/
 └── planningInterv/  -> 3 fichiers .pla (intervenant)
 ```
 
-Les tests vérifient :
+Les tests d'EF1 vérifient :
 
 - l'analyse du nom de fichier (cas valides et invalides) ;
 - la normalisation des identités (accents, casse, points, espaces) ;
@@ -178,7 +263,12 @@ Les tests vérifient :
 Si `data_SujetA/` est absent, les tests correspondants sont **ignorés** avec un message
 explicite plutôt que de faire échouer toute la suite.
 
-## 6. Modèle interne produit par `parsePlaFile`
+Les tests d'EF7 (`test/ical.test.js`) s'appuient sur deux fichiers iCalendar d'exemple,
+placés dans `test/data/` : `sample.ics` (un événement) et `champs.ics` (quatre événements
+couvrant les cas retenus, arrondis et ignorés). Ils vérifient notamment que les fichiers PLA
+produits sont relus sans erreur par EF1 (ENF2).
+
+## 7. Modèle interne produit par `parsePlaFile`
 
 ```js
 {
@@ -198,17 +288,17 @@ explicite plutôt que de faire échouer toute la suite.
 La normalisation des identités supprime la casse, les accents, les points des civilités et
 les espaces superflus (dont l'espace avant une parenthèse).
 
-## 7. Limites connues et décisions
+## 8. Limites connues et décisions
 
-Les incohérences et ambiguïtés du cahier des charges rencontrées pour EF1, ainsi que les
+Les incohérences et ambiguïtés du cahier des charges rencontrées pour EF1 et EF7, ainsi que les
 décisions prises, sont recensées dans [PROBLEMES_CDC.md](./PROBLEMES_CDC.md).
 
-Les tests unitaires couvrent pour l'instant l'analyse des fichiers PLA (EF1). Les tests
+Les tests unitaires couvrent pour l'instant EF1 et EF7. Les tests
 demandés par l'ENF8 pour la détection des conflits (EF3) et l'export iCalendar (EF6)
 seront ajoutés avec ces fonctionnalités.
 
-## 8. Suite du projet
+## 9. Suite du projet
 
 Les prochaines fonctionnalités à implémenter sont EF2 (consultation d'un planning),
-EF3 (détection des conflits), EF4/EF5 (graphiques), EF6 (export iCalendar) et EF7
-(import iCalendar).
+EF3 (détection des conflits), EF4/EF5 (graphiques), EF6 (export iCalendar) ainsi que
+l'option `--verify` d'EF7.
