@@ -1,8 +1,9 @@
-# Problèmes du cahier des charges rencontrés pour EF1 et EF7
+# Problèmes du cahier des charges rencontrés pour EF1, EF6 et EF7
 
 Ce document ne recense que les incohérences, erreurs et ambiguïtés rencontrées lors de
-l'implémentation de **EF1 – Lecture et validation des fichiers PLA** et de
-**EF7 – Import iCalendar**. Les autres exigences seront ajoutées au fur et à mesure.
+l'implémentation de **EF1 – Lecture et validation des fichiers PLA**, de
+**EF7 – Import iCalendar** et de **EF6 – Export iCalendar**. Les autres exigences seront
+ajoutées au fur et à mesure.
 
 Légende des types :
 
@@ -85,3 +86,26 @@ Légende des types :
 | L5 | Option `--verify` et reconnaissance d'un domicile connu (`SUMMARY`, `LOCATION`) | Dépend d'EF3 (détection des conflits). En attendant, toutes les cellules importées sont `Indisponible (...)`. |
 | L6 | Propriété `DURATION` (à la place de `DTEND`) | Non citée par le CDC : un événement sans `DTEND` est ignoré avec un avertissement. |
 | L7 | Exceptions de répétition (`EXDATE`) | Non citées par le CDC : elles ne sont pas prises en compte. |
+
+## 7. Problèmes rencontrés pour EF6 (export iCalendar)
+
+| # | Type | Réf. | Problème | Décision appliquée |
+|---|---|---|---|---|
+| E1 | Ambiguïté | EF6 – Traitements | Le fuseau horaire des dates exportées n'est pas précisé. Un `TZID=Europe/Paris` impose d'ajouter un bloc `VTIMEZONE` complet ; des heures UTC (`Z`) imposent de gérer le passage heure d'été / heure d'hiver. | Les heures sont écrites en **heure locale « flottante »** (sans `Z` ni `TZID`), valide selon la RFC 5545 : l'agenda les affiche telles qu'elles sont dans le planning. |
+| E2 | Ambiguïté | EF6 – Traitements | Un créneau qui finit à minuit correspond à « 24h00 », qui n'existe pas en iCalendar. | Une fin à 24h00 est écrite **00h00 le lendemain** (y compris un dimanche de fin d'année). |
+| E3 | Ambiguïté | EF6 – Traitements | Les créneaux consécutifs « portant le même libellé normalisé » forment une intervention, mais la normalisation d'un libellé n'est pas définie. | Les **espaces superflus et la casse** sont ignorés pour la comparaison ; le libellé d'origine est conservé dans l'événement. |
+| E4 | Décision | EF6 – Sorties | Un fichier PLA vaut pour une période de plusieurs semaines, mais le CDC ne dit pas s'il faut un événement par semaine ou un événement répété. | **Un seul événement par intervention et par fichier PLA**, répété avec `RRULE:FREQ=WEEKLY;COUNT=n`. La période est coupée à la plage `--from`/`--to`. |
+| E5 | Ambiguïté | EF6 – Sorties | Une case d'intervenant contient `Bénéficiaire (Adresse)` : le contenu de `SUMMARY` et `LOCATION` n'est pas détaillé pour ce cas, ni pour `Indisponible (...)`. | `SUMMARY` = `Fonction – Bénéficiaire` et `LOCATION` = l'adresse entre parenthèses. Une case `Indisponible (...)` est reprise telle quelle, sans lieu. Pour un domicile, `SUMMARY` = la case et `LOCATION` = l'adresse du domicile. |
+| E6 | Ambiguïté | EF6 – Entrées | La forme attendue du nom passé à `--worker` n'est pas précisée (EF7 utilise `Nom -- Fonction`). | Les deux formes sont acceptées (`"M. Champs"` ou `"M. Champs -- Infirmière"`) ; la comparaison utilise la **normalisation d'EF1**. |
+| E7 | Ambiguïté | EF6 – Entrées | Le comportement si `--worker` et `--client` sont donnés ensemble, ou si aucun n'est donné, n'est pas précisé. | **Erreur** dans les deux cas : il faut exactement une des deux options. |
+| E8 | Ambiguïté | EF6 – Gestion des erreurs | Le traitement d'un fichier PLA invalide parmi les plannings lus n'est pas précisé. | Un fichier **de la personne demandée** qui contient une erreur est ignoré et ses erreurs sont affichées. Les anomalies des fichiers des autres personnes ne sont pas affichées. |
+| E9 | Décision | EF6 – Sorties | La construction des `UID` n'est pas précisée. | `UID` **stable** construit à partir de la personne, de l'année, de la semaine, du jour et du créneau, suffixé par `@adom-tiloint` : un nouvel export met à jour les événements au lieu de les dupliquer. `DTSTAMP` = date de génération en UTC. |
+| E10 | Ambiguïté | EF6 – Entrées | `--output` désigne un dossier pour EF7, mais l'export produit un seul fichier. | Pour EF6, `--output` est le **chemin du fichier `.ics`** ; son dossier est créé s'il n'existe pas. |
+
+## 8. Points volontairement laissés de côté pour EF6
+
+| # | Sujet | Raison |
+|---|---|---|
+| L8 | Bloc `VTIMEZONE` / paramètre `TZID` | Heures flottantes (voir E1) : un agenda réglé sur un autre fuseau affiche les heures du planning sans conversion. |
+| L9 | Périodes à cheval sur deux années | Un nom de fichier PLA impose semaine de début <= semaine de fin ; une seule année (`--year`) est donc utilisée par export. |
+| L10 | Exceptions (`EXDATE`), rappels (`VALARM`) | Non demandés par le CDC : ils ne sont pas produits. |
