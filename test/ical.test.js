@@ -21,7 +21,7 @@ const { parsePlaFile } = require("../src/pla");
 const {
   parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, isoWeekToDate, toSlot, expandEvent,
   makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles, 
-  groupInterventions, slotToIcsDateTime, escapeIcsText, foldLine, buildEvents, buildCalendar,
+  groupInterventions, slotToIcsDateTime, escapeIcsText, foldLine, buildEvents, buildCalendar, exportIcs
 } = require("../src/ical");
 
 
@@ -577,4 +577,63 @@ test("buildCalendar : événements entre l'en-tête et END, nom échappé", () =
   assert.equal(lines.filter((line) => line === "BEGIN:VEVENT").length, 2);
   assert.ok(ics.indexOf("BEGIN:VEVENT") > ics.indexOf("METHOD:PUBLISH"));
   assert.ok(ics.endsWith("END:VEVENT\r\nEND:VCALENDAR\r\n"));
+});
+
+// 15. Export : fonction principale (EF6)
+
+/**
+ * Crée un dossier temporaire contenant un planning PLA de M. Champs (S20) :
+ * un rendez-vous le mardi de 6h30 à 7h30.
+ * @returns {string} chemin du dossier
+ */
+function exportFixture() {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const filePath = path.join(directory, plaFileName(WORKER, 20, 20));
+  fs.writeFileSync(filePath, renderPla(WORKER, gridsWithOneEvent(20).get(20)), "utf8");
+  return directory;
+}
+
+const EXPORT_WORKER = { worker: "M. Champs", year: 2026, now: NOW };
+
+test("exportIcs : intervenant trouvé -> calendrier avec ses interventions", () => {
+  const directory = exportFixture();
+  const result = exportIcs([directory], EXPORT_WORKER);
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  assert.deepEqual(result.anomalies, []);
+  assert.deepEqual(result.summary, { plannings: 1, events: 1 });
+  assert.ok(result.content.includes("X-WR-CALNAME:Planning M. Champs -- Infirmière"));
+  assert.ok(result.content.includes("DTSTART:20260512T063000"));
+  assert.ok(result.content.includes("RRULE:FREQ=WEEKLY;COUNT=1"));
+});
+
+test("exportIcs : intervenant inconnu -> erreur listant les personnes connues", () => {
+  const directory = exportFixture();
+  const result = exportIcs([directory], { ...EXPORT_WORKER, worker: "M. Chmps" });
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  assert.equal(result.content, null);
+  const error = result.anomalies.find((item) => item.severity === "error");
+  assert.ok(error.message.includes("M. Champs"));
+});
+
+test("exportIcs : options invalides -> erreur sans calendrier", () => {
+  const both = exportIcs(["x"], { ...EXPORT_WORKER, client: "M. Jeannot" });
+  const none = exportIcs(["x"], { year: 2026 });
+  const range = exportIcs(["x"], { ...EXPORT_WORKER, fromWeek: 30, toWeek: 10 });
+  for (const result of [both, none, range]) {
+    assert.equal(result.content, null);
+    assert.equal(result.anomalies[0].severity, "error");
+  }
+});
+
+test("exportIcs : aucune intervention dans la plage -> calendrier vide + avertissement", () => {
+  const directory = exportFixture();
+  const result = exportIcs([directory], { ...EXPORT_WORKER, fromWeek: 21, toWeek: 30 });
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  assert.ok(result.content.startsWith("BEGIN:VCALENDAR"));
+  assert.ok(!result.content.includes("BEGIN:VEVENT"));
+  assert.equal(result.summary.events, 0);
+  assert.equal(result.anomalies[0].severity, "warning");
 });

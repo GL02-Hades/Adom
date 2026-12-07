@@ -13,6 +13,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { validatePaths, normalizeName } = require("./pla");
 
 // ----------------------------------------------------------------------------
 // 1. Types de données manipulées
@@ -963,6 +964,86 @@ function buildCalendar(name, events) {
   return [...header, ...events, "END:VCALENDAR"].join(CRLF) + CRLF;
 }
 
+// 15. Export : fonction principale (EF6)
+
+/**
+ * Exporte en iCalendar le planning d'un intervenant (--worker) ou d'un
+ * bénéficiaire (--client) à partir de fichiers PLA. N'affiche rien et ne
+ * lève pas d'exception : les problèmes sont renvoyés dans "anomalies".
+ * @param {string[]} paths fichiers ou dossiers PLA
+ * @param {{worker?:string, client?:string, year:number, fromWeek?:number,
+ *   toWeek?:number, now?:Date}} options
+ * @returns {{content:string|null, anomalies:object[], summary:{plannings:number, events:number}}}
+ */
+function exportIcs(paths, options = {}) {
+  const { worker, client, year, now = new Date() } = options;
+  const fromWeek = options.fromWeek ?? DEFAULT_FROM_WEEK;
+  const toWeek = options.toWeek ?? DEFAULT_TO_WEEK;
+  const source = paths.join(", ");
+  const fail = (message, anomalies = []) => ({
+    content: null,
+    anomalies: [...anomalies, makeAnomaly("error", source, message)],
+    summary: { plannings: 0, events: 0 },
+  });
+
+  // 1. Options
+  if (Boolean(worker) === Boolean(client)) {
+    return fail("exactly one of --worker or --client is required");
+  }
+  if (!Number.isInteger(year)) {
+    return fail(`invalid year "${year}"`);
+  }
+  const validRange = Number.isInteger(fromWeek) && Number.isInteger(toWeek)
+    && fromWeek >= 1 && toWeek <= MAX_WEEK && fromWeek <= toWeek;
+  if (!validRange) {
+    return fail(`invalid week range ${fromWeek} to ${toWeek} (expected 1 <= from <= to <= ${MAX_WEEK})`);
+  }
+
+  // 2. Lecture des plannings (EF1)
+  const report = validatePaths(paths);
+  const type = worker ? "worker" : "home";
+  const kind = worker ? "worker" : "client";
+  const query = (worker || client).split(" -- ")[0];
+  const wanted = normalizeName(query);
+
+  // 3. Recherche de la personne
+  const sameType = report.files.filter((file) =>
+    file.planning && file.planning.type === type && file.planning.person && file.planning.period);
+  const matching = sameType.filter((file) => file.planning.person.normalized === wanted);
+
+  // 4. Anomalies utiles : fichiers de la personne + chemins illisibles
+  const allPaths = new Set(report.files.map((file) => file.path));
+  const matchingPaths = new Set(matching.map((file) => file.path));
+  const anomalies = report.anomalies.filter((item) =>
+    !allPaths.has(item.file) || matchingPaths.has(item.file));
+
+  // 5. Personne inconnue
+  if (matching.length === 0) {
+    const known = [...new Set(sameType.map((file) => file.planning.person.raw))].sort();
+    return fail(`unknown ${kind} "${query}". Known ${kind}s: ${known.join(", ") || "none"}`, anomalies);
+  }
+  const plannings = matching.filter((file) => file.errors === 0).map((file) => file.planning);
+  if (plannings.length === 0) {
+    return fail(`no valid planning for ${kind} "${query}"`, anomalies);
+  }
+
+  // 6. Construction du calendrier
+  const events = plannings.flatMap((planning) =>
+    buildEvents(planning, { year, fromWeek, toWeek, now }));
+  const person = plannings[0].person;
+  const name = worker ? `${person.raw} -- ${person.role}` : `${person.civility}. ${person.name}`;
+  const content = buildCalendar(`Planning ${name}`, events);
+
+  // 7. Aucune intervention
+  if (events.length === 0) {
+    anomalies.push(makeAnomaly("warning", source,
+      `no intervention between weeks ${fromWeek} and ${toWeek}: empty calendar`));
+  }
+
+  return { content, anomalies, summary: { plannings: plannings.length, events: events.length } };
+}
+
+
 
 
 
@@ -993,5 +1074,6 @@ module.exports = {
   escapeIcsText, 
   foldLine,
   buildEvents,
-  buildCalendar
+  buildCalendar,
+  exportIcs
 };
