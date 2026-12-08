@@ -68,7 +68,7 @@ Légende des types :
 | # | Type | Réf. | Problème | Décision appliquée |
 |---|---|---|---|---|
 | I1 | Contradiction | EF7 – Entrées / Annexe B | Le dossier de sortie s'appelle `--out` dans EF7 et `--output` dans l'annexe B. | L'option s'appelle **`--output`**, comme dans l'annexe B (exemple concret d'utilisation). |
-| I2 | Contradiction | EF7 – Entrées, Traitements, Sorties / Annexe B | L'option de vérification s'appelle `--validate`, puis `--verifier` dans EF7, et `--verify` dans l'annexe B. | Le nom retenu est **`--verify`** (annexe B). L'option n'est pas encore implémentée (voir L5). |
+| I2 | Contradiction | EF7 – Entrées, Traitements, Sorties / Annexe B | L'option de vérification s'appelle `--validate`, puis `--verifier` dans EF7, et `--verify` dans l'annexe B. | Le nom retenu est **`--verify`** (annexe B), avec un dossier de plannings en argument (voir I12 à I16). |
 | I3 | Contradiction | Conventions communes / EF6, EF7, Annexe B | L'année est passée avec `--annee` dans les conventions et `--year` ailleurs. | L'option s'appelle **`--year`**. |
 | I4 | Ambiguïté | EF7 – Sorties | Le rapport doit compter les événements « arrondis », sans préciser le sens de l'arrondi. | Le **début est arrondi vers le bas** et la **fin vers le haut** à la demi-heure, pour que l'intervention soit couverte en entier. |
 | I5 | Erreur de grammaire | Fichier PLA d'intervenant – `indisponible` | `Indisponible (mot *(SP mot))` n'autorise que des mots, alors qu'un `SUMMARY` peut contenir n'importe quel texte (`:`, `(`, `;`, `,`…), ce qui produirait un fichier PLA invalide. | Les caractères interdits sont **remplacés par des espaces** ; un `SUMMARY` vide donne `Indisponible (Agenda)`. |
@@ -78,12 +78,17 @@ Légende des types :
 | I9 | Ambiguïté | EF7 – Sorties | Les notions d'événement « retenu » et « ignoré » ne sont pas définies. | **Retenu** : au moins une occurrence dans la plage demandée. **Ignoré** : tous les autres, y compris hors de la plage. |
 | I10 | Ambiguïté | EF7 – Sorties | Le nom des fichiers produits est donné par un exemple (`S1_19_Int_Champs.pla`), sans règle. | Le nom utilise le **dernier mot du nom de l'intervenant**, sans accents ni caractères spéciaux, comme dans le jeu de données (`S20_Int_Gross.pla`). |
 | I11 | Ambiguïté | Formats – import iCalendar | Seule la conversion des heures UTC (`Z`) est décrite ; le paramètre `TZID` (autre fuseau) n'est pas évoqué. | Une heure avec `TZID` est lue comme une **heure locale française**. |
+| I12 | Contradiction | EF7 – Traitements / Objectifs, Sorties | Le traitement 2 dit « si `--validate` est passé, valider le fichier ics », alors que les objectifs et les sorties parlent de vérifier la compatibilité avec les interventions prévues (« rapport de conflits si `--verifier` »), avec un dossier en argument. | `--verify <dossier>` vérifie la **compatibilité** avec les plannings du dossier. La validité du fichier `.ics` est toujours contrôlée, avec ou sans l'option. |
+| I13 | Ambiguïté | EF7 – Objectifs, Sorties | « Compatible avec les interventions prévues » n'est pas défini. | La **détection des conflits d'EF3** est réutilisée sur les fichiers produits et le dossier `--verify`, limitée à l'intervenant importé (C1, C2, C4…). Les créneaux « non vérifiables » d'EF3 sont ignorés : pour un intervenant importé, ce sont ses cases `Indisponible (...)`. |
+| I14 | Ambiguïté | EF7 – Traitements | Toute cellule importée est `Indisponible (...)` : une vraie visite chez un bénéficiaire serait donc toujours vue comme un conflit. | Avec `--verify`, un événement dont le `SUMMARY` contient le nom d'un bénéficiaire connu, ou dont le `LOCATION` contient son adresse (comparaison normalisée, mots entiers), devient la cellule **`Bénéficiaire (Adresse)`** ; sinon `Indisponible (...)`. |
+| I15 | Ambiguïté | EF7 – Sorties, Gestion des erreurs | Le CDC ne dit pas si un conflit empêche l'écriture des fichiers PLA. | Les fichiers sont **écrits**, puis le rapport de conflits est affiché. Le code retour vaut **`1`** s'il y a au moins un conflit (EF3 les classe en gravité « erreur »). Un fichier invalide du dossier `--verify` est ignoré avec un avertissement. |
+| I16 | Contradiction | ENF5 / EF3 | L'ENF5 impose des messages en anglais, mais les messages de conflit produits par EF3 sont en français. | Les messages d'EF3 sont **repris tels quels**, pour rester cohérents avec la commande `conflicts`. Le reste du rapport (`Conflicts with`, `Summary`) est en anglais. |
 
 ## 6. Points volontairement laissés de côté pour EF7
 
 | # | Sujet | Raison |
 |---|---|---|
-| L5 | Option `--verify` et reconnaissance d'un domicile connu (`SUMMARY`, `LOCATION`) | Dépend d'EF3 (détection des conflits). En attendant, toutes les cellules importées sont `Indisponible (...)`. |
+| L5 | Option `--verify` et reconnaissance d'un domicile connu (`SUMMARY`, `LOCATION`) | **Résolu** : implémentés une fois EF3 disponible (voir I12 à I16). |
 | L6 | Propriété `DURATION` (à la place de `DTEND`) | Non citée par le CDC : un événement sans `DTEND` est ignoré avec un avertissement. |
 | L7 | Exceptions de répétition (`EXDATE`) | Non citées par le CDC : elles ne sont pas prises en compte. |
 
