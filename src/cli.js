@@ -16,6 +16,7 @@ const { program } = require("@caporal/core");
 const pkg = require("../package.json");
 const { validatePaths } = require("./pla");
 const { importIcs, writePlaFiles, exportIcs, writeIcsFile } = require("./ical");
+const { consult, normaliserJour, JOURS, fusionnerInterventions } = require("./consult");
 
 /**
  * Formate l'emplacement d'une anomalie : fichier:ligne:colonne.
