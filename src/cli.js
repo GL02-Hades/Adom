@@ -15,7 +15,7 @@
 const { program } = require("@caporal/core");
 const pkg = require("../package.json");
 const { validatePaths } = require("./pla");
-const { importIcs, writePlaFiles, exportIcs, writeIcsFile } = require("./ical");
+const { importIcs, writePlaFiles, exportIcs, writeIcsFile, loadHomes, verifyImport } = require("./ical");
 const { consult, normaliserJour, JOURS, fusionnerInterventions } = require("./consult");
 const { detectConflicts, formatTime } = require("./conflict");
 const path = require("node:path");
@@ -65,6 +65,19 @@ function formatStatus(file) {
  */
 function toNumber(value) {
   return value === undefined ? undefined : Number(value);
+}
+
+/**
+ * Formate un conflit d'EF3 pour le rapport de --verify (EF7).
+ * Un conflit C4 (fichiers qui se chevauchent) n'a ni jour ni créneau.
+ * @param {{type: string, week: number, jour: string|null, debut: string|null, fin: string|null, message: string}} conflict
+ * @returns {string}
+ */
+function formatConflict(conflict) {
+  const when = conflict.jour
+    ? `week ${conflict.week}, ${conflict.jour} ${conflict.debut}-${conflict.fin}`
+    : `week ${conflict.week}`;
+  return `${conflict.type} – ${when}: ${conflict.message}`;
 }
 
 program
@@ -120,6 +133,7 @@ program
   .option("--year <year>", "Year of the agenda (default: current year)")
   .option("--from <week>", "First ISO week to import (default: 1)")
   .option("--to <week>", "Last ISO week to import (default: 52)")
+  .option("--verify <dir>", "PLA plannings to check the import against (conflicts, EF3)")
   .option("--force", "Overwrite existing PLA files")
   .action(({ args, options }) => {
     // Sans --year, le CDC demande l'année en cours, signalée par un message.
@@ -129,12 +143,15 @@ program
       console.log(`Info: no --year given, using current year ${year}.`);
     }
 
-    const result = importIcs(args.file, {
+    const importOptions = {
       worker: options.worker,
       year,
       fromWeek: toNumber(options.from),
       toWeek: toNumber(options.to),
-    });
+      // --verify : les bénéficiaires connus sont reconnus dans l'agenda.
+      homes: options.verify ? loadHomes([options.verify]) : [],
+    };
+    const result = importIcs(args.file, importOptions);
 
     // Écriture des fichiers seulement si l'import en a produit.
     let anomalies = result.anomalies;
@@ -143,6 +160,14 @@ program
       const output = writePlaFiles(result.files, options.output, { force: options.force });
       written = output.written;
       anomalies = [...anomalies, ...output.anomalies];
+    }
+
+    // --verify : comparaison avec les plannings de référence (EF3).
+    let conflicts = [];
+    if (options.verify && written.length > 0) {
+      const verification = verifyImport(options.output, [options.verify], importOptions);
+      conflicts = verification.conflicts;
+      anomalies = [...anomalies, ...verification.anomalies];
     }
 
     // Détail des anomalies, puis fichiers écrits.
@@ -156,16 +181,26 @@ program
       console.log(`Written: ${filePath}`);
     }
 
+    // Rapport de conflits (CDC, EF7 : « rapport de conflits si --verifier »).
+    if (conflicts.length > 0) {
+      console.log("");
+      console.log(`Conflicts with ${options.verify}:`);
+      for (const conflict of conflicts) {
+        console.log(`  ${formatConflict(conflict)}`);
+      }
+    }
+
     // Rapport d'import (CDC, EF7) : lus, retenus, ignorés, arrondis.
     const { read, retained, ignored, rounded } = result.report;
+    const verifySummary = options.verify && written.length > 0 ? `; ${conflicts.length} conflict(s) found` : "";
     console.log("");
     console.log(
       `Summary: ${read} event(s) read, ${retained} retained, ${ignored} ignored, ` +
-        `${rounded} rounded; ${written.length} PLA file(s) written.`,
+        `${rounded} rounded; ${written.length} PLA file(s) written${verifySummary}.`,
     );
 
-    // Code retour 1 dès qu'une erreur est présente.
-    if (anomalies.some((item) => item.severity === "error")) {
+    // Code retour 1 dès qu'une erreur ou un conflit est présent.
+    if (anomalies.some((item) => item.severity === "error") || conflicts.length > 0) {
       process.exitCode = 1;
     }
   });
@@ -456,6 +491,8 @@ program
       return;
     }
     console.log(formaterRapportConflits(result));
+  });
+
 // Commande graphsem (EF4)
 // ----------------------------------------------------------------------------
 
@@ -473,9 +510,10 @@ Options:
   --client <name> Client name when arg1 is "domicile"
   --worker <name> Worker name when arg1 is "intervenant"
   --from <week>   Start week (default: 1)
-  --to <week>     End week (default: 52)
+  --to <week>     End week (default: 53)
   --out <file>    Output SVG file (default: "weekly_interventions.svg")
   --force         Overwrite existing output file
+  --strict        Turn warnings into errors
   `)
   .argument("<arg1>", "Target mode: domicile | intervenant | ensemble")
   .argument("<arg2>", "Activity report integration: NULL | OUI")
@@ -483,9 +521,10 @@ Options:
   .option("--client <name>", "Client name")
   .option("--worker <name>", "Worker name")
   .option("--from <week>", "First week (default: 1)")
-  .option("--to <week>", "Last week (default: 52)")
+  .option("--to <week>", "Last week (default: 53)")
   .option("--out <file>", "Output SVG file", { default: "weekly_interventions.svg" })
   .option("--force", "Overwrite existing output file")
+  .option("--strict", "Turn warnings into errors")
   .action(async ({ args, options }) => {
     const arg1 = String(args.arg1 ?? "");
     const arg2 = String(args.arg2 ?? "");
@@ -602,18 +641,20 @@ graphdist(arg1,arg2)
 
 Arguments (2 max):
   <arg1>  Client / home name (e.g. "M. Alberti")
-  <arg2>  Week number (1..52)
+  <arg2>  Week number (1..53)
 
 Options:
   --dir <dir>   PLA directory (default: ".")
   --out <file>  Output SVG file (default: "daily_workers.svg")
   --force       Overwrite existing output file
+  --strict      Turn warnings into errors
   `)
   .argument("<arg1>", "Client / home name")
   .argument("<arg2>", "Week number")
   .option("--dir <dir>", "PLA directory", { default: "." })
   .option("--out <file>", "Output SVG file", { default: "daily_workers.svg" })
   .option("--force", "Overwrite existing output file")
+  .option("--strict", "Turn warnings into errors")
   .action(async ({ args, options }) => {
     const client = String(args.arg1 ?? "").trim();
     const rawWeek = String(args.arg2 ?? "").trim().replace(/^s/i, "");
