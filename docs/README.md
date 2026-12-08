@@ -35,7 +35,7 @@ node src/cli.js validate <chemins...>
 > `npm run` seul liste les scripts disponibles : c'est le comportement normal de npm.
 > La commande de lancement est `npm start`.
 
-Les messages destinés à l'utilisateur sont en anglais (ENF5). Les erreurs sont envoyées
+Les messages destinés à l'utilisateur sont en anglais (ENF5), sauf les messages métier EF4/EF5 documentés dans `PROBLEMES_CDC.md`. Les erreurs sont envoyées
 sur la sortie d'erreur (`stderr`) ; les résultats et les avertissements sont affichés
 sur la sortie standard (`stdout`).
 
@@ -139,6 +139,7 @@ adom import-ics <file> --worker "<Nom> -- <Fonction>" --output <dossier>
 - `--output` (obligatoire) : le dossier où écrire les fichiers PLA (créé s'il n'existe pas).
 - `--year` : l'année de l'agenda. Par défaut, l'année en cours, signalée par un message `Info`.
 - `--from` / `--to` : la plage de semaines ISO à importer (par défaut 1 à 52).
+- `--verify <dir>` : compare les plannings générés aux plannings du dossier de référence avec la logique EF3 (optionnelle).
 - `--force` : autorise l'écrasement de fichiers PLA existants.
 
 Exemple, avec le fichier de test fourni :
@@ -195,13 +196,19 @@ Le bilan final reprend le rapport d'import demandé par le CDC :
 
 Un fichier PLA existant n'est **jamais écrasé** sans `--force` : une erreur est affichée.
 
-- `0` : import terminé sans erreur (des avertissements restent possibles) ;
-- `1` : au moins une erreur (options invalides, fichier illisible ou non iCalendar, fichier existant…).
+- `0` : import terminé sans erreur ni conflit (des avertissements restent possibles) ;
+- `1` : au moins une erreur, ou au moins un conflit détecté avec `--verify`.
 
-### Pas encore implémenté
+### Option `--verify`
 
-- L'option `--verify` (vérification de compatibilité avec les plannings de domicile) n'est pas
-  encore exposée par le CLI. L'import produit donc des cellules `Indisponible (...)`.
+Avec `--verify <dir>`, la commande compare les plannings générés aux plannings du dossier
+de référence (domiciles) en réutilisant la logique EF3, limitée à l'intervenant importé.
+
+- si le `SUMMARY` ou le `LOCATION` d'un événement correspond à un bénéficiaire connu, la cellule
+  importée est `Bénéficiaire (Adresse)` ; sinon elle reste `Indisponible (...)` ;
+- les conflits sont affichés après les anomalies, puis résumés dans le bilan final ;
+- les fichiers PLA sont écrits même si des conflits sont détectés ; le code retour vaut `1` en
+  présence d'erreur ou de conflit.
 
 ## 5. Commande `export-ics` (EF6)
 
@@ -221,7 +228,7 @@ adom export-ics <paths...> (--worker "<Nom>" | --client "<Nom>") --output <fichi
 - Il faut **exactement une** des deux options `--worker` et `--client`.
 - `--output` (obligatoire) : le fichier `.ics` à écrire (le dossier est créé s'il n'existe pas).
 - `--year` : l'année des plannings. Par défaut, l'année en cours, signalée par un message `Info`.
-- `--from` / `--to` : la plage de semaines ISO à exporter (par défaut 1 à 52).
+- `--from` / `--to` : la plage de semaines ISO à exporter (par défaut : toutes les semaines couvertes par les plannings sélectionnés).
 - `--force` : autorise l'écrasement d'un fichier `.ics` existant.
 
 Le nom est comparé après normalisation (casse, accents, points et espaces ignorés) :
@@ -340,7 +347,57 @@ Les cellules `Indisponible (...)` d'un planning d'intervenant représentent une
 indisponibilité, pas une affectation à un domicile ; elles sont ignorées pour la recherche
 inverse C2 et ne créent pas de créneau non vérifiable de domicile.
 
-## 8. Architecture
+## 8. Commandes graphiques EF4 et EF5
+
+### `graphsem` (EF4)
+
+Génère un histogramme SVG du nombre d'interventions par semaine.
+
+```bash
+adom graphsem <arg1> <arg2> [--dir <dossier>] [--client <nom> | --worker <nom>] [--from <semaine>] [--to <semaine>] [--out <fichier.svg>] [--force] [--strict]
+```
+
+- `<arg1>` : `domicile`, `intervenant` ou `ensemble`.
+- `<arg2>` : `NULL` (SVG simple) ou `OUI` (SVG encapsulé pour intégration dans un rapport).
+- `--dir` : dossier des plannings (défaut `.`).
+- `--client` / `--worker` : nom cible selon `arg1`.
+- `--from` / `--to` : plage de semaines (défaut `1` à `52`).
+- `--out` : fichier SVG de sortie (défaut `weekly_interventions.svg`).
+- `--force` : autorise l'écrasement.
+
+Exemple :
+
+```bash
+node src/cli.js graphsem intervenant NULL --worker "C. Gross" --dir data_SujetA --out weekly_gross.svg --force
+```
+
+### `graphdist` (EF5)
+
+Génère un histogramme SVG du nombre d'intervenants distincts par jour pour un domicile sur une semaine.
+
+```bash
+adom graphdist <client> <week> [--dir <dossier>] [--out <fichier.svg>] [--force] [--strict]
+```
+
+- `<client>` : nom du bénéficiaire (ex. `"M. Alberti"`).
+- `<week>` : semaine ISO (`1..53`).
+- `--dir` : dossier des plannings (défaut `.`).
+- `--out` : fichier SVG de sortie (défaut `daily_workers.svg`).
+
+Exemple :
+
+```bash
+node src/cli.js graphdist "M. Alberti" 20 --dir data_SujetA --out daily_alberti_s20.svg --force
+```
+
+### Sorties et codes retour
+
+- EF4 produit un SVG avec une barre par semaine couverte. Les semaines sans donnée couverte sont omises avec un avertissement (pas comptées comme 0).
+- EF5 produit un SVG avec une barre par jour (lundi à dimanche) et affiche le tableau des comptes.
+- `0` si le graphique est généré ; `1` en cas d'erreur (arguments invalides, cible introuvable, absence de donnée, fichier existant sans `--force`).
+- Les écarts d'interface/message EF4/EF5 sont documentés dans `PROBLEMES_CDC.md`.
+
+## 9. Architecture
 
 Le projet sépare l'interface en ligne de commande des modules métier :
 
@@ -351,7 +408,7 @@ Le projet sépare l'interface en ligne de commande des modules métier :
 | `src/consult.js` | Cœur métier EF2 : recherche de personne, sélection de semaine et formatage de planning. |
 | `src/conflict.js` | Cœur métier EF3 : comparaison croisée et regroupement des conflits. |
 | `src/ical.js` | Cœur métier EF7 et EF6 : lecture et écriture iCalendar, dates, créneaux, répétitions, grilles, fichiers PLA et `.ics`. |
-| `src/graph.js` | Fonctions de calcul et de rendu des graphiques EF4/EF5. |
+| `src/graph.js` | Cœur métier EF4 et EF5 : agrégation hebdomadaire/journalière, rendu SVG Vega-Lite et écriture de fichier. |
 
 Cette séparation respecte l'ENF1 : le cœur métier pourra être réutilisé plus tard pour le
 portail web sans passer par la CLI.
@@ -376,7 +433,7 @@ trouver rapidement le bon endroit même sans connaître le JavaScript :
 | 13 | Chevauchement de périodes (`findOverlaps`) |
 | 14 | API publique (`validatePaths`) |
 
-## 9. Tests et vérification
+## 10. Tests et vérification
 
 Le projet utilise uniquement le module intégré `node:test` (aucune dépendance à installer).
 
@@ -421,7 +478,11 @@ Les tests EF2/EF3 (`test/consult.test.js` et `test/conflict.test.js`) couvrent n
 recherches de personnes, les messages d'erreur métier, les conflits croisés, les filtres et
 le traitement des cellules d'indisponibilité.
 
-## 10. Modèle interne produit par `parsePlaFile`
+Les tests EF4/EF5 (`test/graph.test.js`) couvrent le comptage d'interventions, l'extraction des
+intervenants, le rendu SVG, l'écriture sécurisée et les valeurs attendues du CDC (M. Alberti,
+C. Gross, S20).
+
+## 11. Modèle interne produit par `parsePlaFile`
 
 ```js
 {
@@ -441,13 +502,16 @@ le traitement des cellules d'indisponibilité.
 La normalisation des identités supprime la casse, les accents, les points des civilités et
 les espaces superflus (dont l'espace avant une parenthèse).
 
-## 11. Limites connues et décisions
+## 12. Limites connues et décisions
 
-Les incohérences et ambiguïtés du cahier des charges rencontrées pour EF1, EF2, EF3, EF6 et EF7, ainsi que les décisions prises, sont recensées dans [PROBLEMES_CDC.md](./PROBLEMES_CDC.md).
+Les incohérences et ambiguïtés du cahier des charges rencontrées pour EF1 à EF7, ainsi que les
+décisions prises, sont recensées dans [PROBLEMES_CDC.md](./PROBLEMES_CDC.md).
 
-Les tests unitaires couvrent EF1, EF2, EF3, EF6 et EF7.
+Les tests unitaires couvrent EF1 à EF7. Le contrôle automatique `npm run check` vérifie aussi la
+syntaxe des modules graph/consult/conflict.
 
-## 12. Suite du projet
+## 13. Suite du projet
 
-Les prochaines fonctionnalités à implémenter sont EF4/EF5 (graphiques) ainsi que l'option
-`--verify` d'EF7.
+Les exigences EF1 à EF7 du CDC sont implémentées. Les suites possibles concernent la
+stabilisation (messages, cas limites documentés), l'amélioration de l'ergonomie CLI et la
+préparation du portail web évoqué par l'ENF1.

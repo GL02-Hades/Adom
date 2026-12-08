@@ -96,6 +96,65 @@ test(
 );
 
 test(
+  "computeWeeklyInterventions retrouve les totaux attendus du CDC pour M. Alberti",
+  { skip: !HAS_DATASET ? "jeu de données data_SujetA absent" : false },
+  () => {
+    const res = computeWeeklyInterventions([DATA_DIR], {
+      targetType: "client",
+      targetName: "M. Alberti",
+      fromWeek: 1,
+      toWeek: 52,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.byWeek[1], 17);
+    assert.equal(res.byWeek[19], 17);
+    assert.equal(res.byWeek[20], 19);
+    assert.equal(res.byWeek[21], 22);
+    assert.equal(res.byWeek[52], 22);
+    assert.equal(res.total, 17 * 19 + 19 + 22 * 32);
+  },
+);
+
+test(
+  "computeWeeklyInterventions retrouve les totaux attendus du CDC pour C. Gross",
+  { skip: !HAS_DATASET ? "jeu de données data_SujetA absent" : false },
+  () => {
+    const res = computeWeeklyInterventions([DATA_DIR], {
+      targetType: "worker",
+      targetName: "C. Gross",
+      fromWeek: 1,
+      toWeek: 52,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.byWeek[1], 4);
+    assert.equal(res.byWeek[19], 4);
+    assert.equal(res.byWeek[20], 5);
+    assert.equal(res.byWeek[21], 8);
+    assert.equal(res.byWeek[52], 8);
+    assert.equal(res.total, 4 * 19 + 5 + 8 * 32);
+  },
+);
+
+test(
+  "computeDailyWorkers retourne les intervenants attendus du CDC pour M. Alberti en S20",
+  { skip: !HAS_DATASET ? "jeu de données data_SujetA absent" : false },
+  () => {
+    const res = computeDailyWorkers([DATA_DIR], {
+      client: "M. Alberti",
+      week: 20,
+    });
+
+    assert.equal(res.ok, true);
+    assert.deepEqual(
+      res.stats.map((s) => s.count),
+      [4, 1, 1, 1, 3, 1, 2],
+    );
+  },
+);
+
+test(
   "computeDailyWorkers retourne les statistiques sur 7 jours pour un domicile et une semaine",
   { skip: !HAS_DATASET ? "jeu de données data_SujetA absent" : false },
   () => {

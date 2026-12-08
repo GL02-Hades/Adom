@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node src/cli.js",
-    "check": "node --check src/cli.js && node --check src/pla.js && node --check src/ical.js && node --check test/pla.test.js && node --check test/ical.test.js",
+    "check": "node --check src/cli.js && node --check src/pla.js && node --check src/ical.js && node --check src/graph.js && node --check src/conflict.js && node --check src/consult.js && node --check test/pla.test.js && node --check test/ical.test.js && node --check test/graph.test.js && node --check test/conflict.test.js && node --check test/consult.test.js",
     "test": "node --test",
     "validate:data": "node src/cli.js validate data_SujetA"
   },
@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "@caporal/core": "^2.0.7",
-    "vega": "^6.4.0",
-    "vega-lite": "^6.5.0"
+    "vega": "^5.33.1",
+    "vega-lite": "^5.23.0"
   }
 }

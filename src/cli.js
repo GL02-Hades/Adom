@@ -17,9 +17,19 @@ const fs = require("node:fs");
 const path = require("node:path");
 const pkg = require("../package.json");
 const { validatePaths } = require("./pla");
-const { importIcs, writePlaFiles, exportIcs, writeIcsFile } = require("./ical");
+const { importIcs, writePlaFiles, exportIcs, writeIcsFile, loadHomes, verifyImport } = require("./ical");
 const { consult, normaliserJour, JOURS, formaterPlanning } = require("./consult");
 const { detectConflicts, formatTime } = require("./conflict");
+const {
+  DEFAULT_FROM_WEEK,
+  DEFAULT_TO_WEEK,
+  MAX_WEEK,
+  computeWeeklyInterventions,
+  computeDailyWorkers,
+  buildWeeklyChartSvg,
+  buildDailyChartSvg,
+  writeSvgFile,
+} = require("./graph");
 
 /**
  * Formate l'emplacement d'une anomalie : fichier:ligne:colonne.
@@ -65,6 +75,19 @@ function toNumber(value) {
 function logAnomaly(item) {
   const write = item.severity === "error" ? console.error : console.log;
   write(`${formatLocation(item)} – ${item.message}`);
+}
+
+/**
+ * Formate un conflit d'EF3 pour le rapport de --verify (EF7).
+ * Un conflit C4 (fichiers qui se chevauchent) n'a ni jour ni créneau.
+ * @param {{type: string, week: number, jour: string|null, debut: string|null, fin: string|null, message: string}} conflict
+ * @returns {string}
+ */
+function formatConflict(conflict) {
+  const when = conflict.jour
+    ? `week ${conflict.week}, ${conflict.jour} ${conflict.debut}-${conflict.fin}`
+    : `week ${conflict.week}`;
+  return `${conflict.type} – ${when}: ${conflict.message}`;
 }
 
 program
@@ -121,6 +144,7 @@ program
   .option("--year <year>", "Year of the agenda (default: current year)")
   .option("--from <week>", "First ISO week to import (default: 1)")
   .option("--to <week>", "Last ISO week to import (default: 52)")
+  .option("--verify <dir>", "PLA plannings to check the import against (conflicts, EF3)")
   .option("--force", "Overwrite existing PLA files")
   .action(({ args, options }) => {
     // Sans --year, le CDC demande l'année en cours, signalée par un message.
@@ -130,12 +154,15 @@ program
       console.log(`Info: no --year given, using current year ${year}.`);
     }
 
-    const result = importIcs(args.file, {
+    const importOptions = {
       worker: options.worker,
       year,
       fromWeek: toNumber(options.from),
       toWeek: toNumber(options.to),
-    });
+      // --verify : les bénéficiaires connus sont reconnus dans l'agenda.
+      homes: options.verify ? loadHomes([options.verify]) : [],
+    };
+    const result = importIcs(args.file, importOptions);
 
     // Écriture des fichiers seulement si l'import en a produit.
     let anomalies = result.anomalies;
@@ -144,6 +171,14 @@ program
       const output = writePlaFiles(result.files, options.output, { force: options.force });
       written = output.written;
       anomalies = [...anomalies, ...output.anomalies];
+    }
+
+    // --verify : comparaison avec les plannings de référence (EF3).
+    let conflicts = [];
+    if (options.verify && written.length > 0) {
+      const verification = verifyImport(options.output, [options.verify], importOptions);
+      conflicts = verification.conflicts;
+      anomalies = [...anomalies, ...verification.anomalies];
     }
 
     // Détail des anomalies, puis fichiers écrits.
@@ -157,16 +192,26 @@ program
       console.log(`Written: ${filePath}`);
     }
 
+    // Rapport de conflits (CDC, EF7 : « rapport de conflits si --verifier »).
+    if (conflicts.length > 0) {
+      console.log("");
+      console.log(`Conflicts with ${options.verify}:`);
+      for (const conflict of conflicts) {
+        console.log(`  ${formatConflict(conflict)}`);
+      }
+    }
+
     // Rapport d'import (CDC, EF7) : lus, retenus, ignorés, arrondis.
     const { read, retained, ignored, rounded } = result.report;
+    const verifySummary = options.verify && written.length > 0 ? `; ${conflicts.length} conflict(s) found` : "";
     console.log("");
     console.log(
       `Summary: ${read} event(s) read, ${retained} retained, ${ignored} ignored, ` +
-        `${rounded} rounded; ${written.length} PLA file(s) written.`,
+        `${rounded} rounded; ${written.length} PLA file(s) written${verifySummary}.`,
     );
 
-    // Code retour 1 dès qu'une erreur est présente.
-    if (anomalies.some((item) => item.severity === "error")) {
+    // Code retour 1 dès qu'une erreur ou un conflit est présent.
+    if (anomalies.some((item) => item.severity === "error") || conflicts.length > 0) {
       process.exitCode = 1;
     }
   });
@@ -178,8 +223,8 @@ program
   .option("--client <client>", 'Client name, e.g. "M. Jeannot"')
   .option("--output <file>", "iCalendar (.ics) file to write", { required: true })
   .option("--year <year>", "Year of the plannings (default: current year)")
-  .option("--from <week>", "First ISO week to export (default: 1)")
-  .option("--to <week>", "Last ISO week to export (default: 52)")
+  .option("--from <week>", "First ISO week to export (default: first covered week)")
+  .option("--to <week>", "Last ISO week to export (default: last covered week)")
   .option("--force", "Overwrite an existing .ics file")
   .action(({ args, options }) => {
     // Sans --year, on prend l'année en cours, signalée par un message.
@@ -399,6 +444,226 @@ program
       console.error(`Error: cannot write conflict report to ${target}: ${error.message}`);
       process.exitCode = 1;
     }
+  });
+
+// Commande graphsem (EF4)
+// ----------------------------------------------------------------------------
+
+program
+  .command("graphsem", "Weekly interventions chart as SVG (EF4)")
+  .help(`
+graphsem(arg1,arg2)
+
+Arguments (2 max):
+  <arg1>  domicile | intervenant | ensemble
+  <arg2>  NULL | OUI (activity report integration)
+
+Options:
+  --dir <dir>     PLA directory (default: ".")
+  --client <name> Client name when arg1 is "domicile"
+  --worker <name> Worker name when arg1 is "intervenant"
+  --from <week>   Start week (default: 1)
+  --to <week>     End week (default: 52)
+  --out <file>    Output SVG file (default: "weekly_interventions.svg")
+  --force         Overwrite existing output file
+  --strict        Turn warnings into errors
+  `)
+  .argument("<arg1>", "Target mode: domicile | intervenant | ensemble")
+  .argument("<arg2>", "Activity report integration: NULL | OUI")
+  .option("--dir <dir>", "PLA directory", { default: "." })
+  .option("--client <name>", "Client name")
+  .option("--worker <name>", "Worker name")
+  .option("--from <week>", "First week (default: 1)")
+  .option("--to <week>", "Last week (default: 52)")
+  .option("--out <file>", "Output SVG file", { default: "weekly_interventions.svg" })
+  .option("--force", "Overwrite existing output file")
+  .option("--strict", "Turn warnings into errors")
+  .action(async ({ args, options }) => {
+    const arg1 = String(args.arg1 ?? "");
+    const arg2 = String(args.arg2 ?? "");
+
+    if (!["domicile", "intervenant", "ensemble"].includes(arg1)) {
+      console.error(
+        "Erreur sur arg1 : argument impossible, vous devez taper domicile, intervenant ou ensemble",
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    if (!["NULL", "OUI"].includes(arg2)) {
+      console.error("Erreur sur arg2 : argument impossible vous devez taper NULL ou OUI");
+      process.exitCode = 1;
+      return;
+    }
+
+    const fromWeek = toNumber(options.from) ?? DEFAULT_FROM_WEEK;
+    const toWeek = toNumber(options.to) ?? DEFAULT_TO_WEEK;
+    if (
+      !Number.isInteger(fromWeek) ||
+      !Number.isInteger(toWeek) ||
+      fromWeek < 1 ||
+      toWeek > MAX_WEEK ||
+      fromWeek > toWeek
+    ) {
+      console.error(`Invalid week range: expected 1 <= from <= to <= ${MAX_WEEK}.`);
+      process.exitCode = 1;
+      return;
+    }
+
+    const targetType =
+      arg1 === "domicile" ? "client" : arg1 === "intervenant" ? "worker" : "all";
+    const targetName =
+      targetType === "client" ? options.client : targetType === "worker" ? options.worker : "";
+
+    if ((targetType === "client" || targetType === "worker") && !targetName) {
+      console.error(`Missing --${targetType} option for target "${arg1}".`);
+      process.exitCode = 1;
+      return;
+    }
+
+    const outPath = options.out || "weekly_interventions.svg";
+    if (path.extname(outPath).toLowerCase() !== ".svg") {
+      console.error("Unsupported output extension: expected .svg.");
+      process.exitCode = 1;
+      return;
+    }
+
+    const res = computeWeeklyInterventions([options.dir], {
+      targetType,
+      targetName,
+      fromWeek,
+      toWeek,
+      strict: options.strict,
+    });
+
+    for (const item of res.anomalies) {
+      logAnomaly(item);
+    }
+
+    if (!res.ok) {
+      console.error(res.error);
+      process.exitCode = 1;
+      return;
+    }
+
+    if (res.missingWeeks.length > 0) {
+      console.log(
+        `Warning: uncovered weeks omitted (not zero): ${res.missingWeeks.map((w) => `S${w}`).join(", ")}`,
+      );
+    }
+
+    const title =
+      targetType === "all"
+        ? "Interventions par semaine – Ensemble des intervenants"
+        : `Interventions par semaine – ${targetName}`;
+
+    const svg = await buildWeeklyChartSvg({
+      title,
+      byWeek: res.byWeek,
+      fromWeek,
+      toWeek,
+      total: res.total,
+      includeReport: arg2 === "OUI",
+    });
+
+    const force = Boolean(options.force);
+    const written = writeSvgFile(outPath, svg, { force });
+    if (!written.ok) {
+      console.error(written.error);
+      process.exitCode = 1;
+      return;
+    }
+
+    console.log(`Written: ${outPath}`);
+    console.log(`Activity report integration: ${arg2}`);
+    if (targetType === "all" && res.matchedWorkers.length > 0) {
+      console.log(`Workers included: ${res.matchedWorkers.join(", ")}`);
+    }
+    console.log(`Total interventions: ${res.total}`);
+  });
+
+// ----------------------------------------------------------------------------
+// Commande graphdist (EF5)
+// ----------------------------------------------------------------------------
+
+program
+  .command("graphdist", "Distinct workers per day for a home planning (EF5)")
+  .help(`
+graphdist(arg1,arg2)
+
+Arguments (2 max):
+  <arg1>  Client / home name (e.g. "M. Alberti")
+  <arg2>  Week number (1..53)
+
+Options:
+  --dir <dir>   PLA directory (default: ".")
+  --out <file>  Output SVG file (default: "daily_workers.svg")
+  --force       Overwrite existing output file
+  --strict      Turn warnings into errors
+  `)
+  .argument("<arg1>", "Client / home name")
+  .argument("<arg2>", "Week number")
+  .option("--dir <dir>", "PLA directory", { default: "." })
+  .option("--out <file>", "Output SVG file", { default: "daily_workers.svg" })
+  .option("--force", "Overwrite existing output file")
+  .option("--strict", "Turn warnings into errors")
+  .action(async ({ args, options }) => {
+    const client = String(args.arg1 ?? "").trim();
+    const rawWeek = String(args.arg2 ?? "").trim().replace(/^s/i, "");
+    const week = Number(rawWeek);
+
+    if (!/^\d+$/.test(rawWeek) || !Number.isInteger(week) || week < 1 || week > MAX_WEEK) {
+      console.error("semaine incorrect");
+      process.exitCode = 1;
+      return;
+    }
+
+    if (!client) {
+      console.error("domicile incorrect");
+      process.exitCode = 1;
+      return;
+    }
+
+    const outPath = options.out || "daily_workers.svg";
+    if (path.extname(outPath).toLowerCase() !== ".svg") {
+      console.error("Unsupported output extension: expected .svg.");
+      process.exitCode = 1;
+      return;
+    }
+
+    const res = computeDailyWorkers([options.dir], {
+      client,
+      week,
+      strict: options.strict,
+    });
+
+    for (const item of res.anomalies) {
+      logAnomaly(item);
+    }
+
+    if (!res.ok) {
+      if (res.kind === "client") {
+        console.error("domicile incorrect");
+      } else {
+        console.error("Le graphique n'est pas possible car il manque une data : erreur");
+      }
+      process.exitCode = 1;
+      return;
+    }
+
+    const title = `Intervenants distincts par jour – ${client} (S${week})`;
+    const svg = await buildDailyChartSvg({ title, stats: res.stats });
+
+    const force = Boolean(options.force);
+    const written = writeSvgFile(outPath, svg, { force });
+    if (!written.ok) {
+      console.error(written.error);
+      process.exitCode = 1;
+      return;
+    }
+
+    console.log(`Written: ${outPath}`);
+    console.table(res.stats);
   });
 
 // Sans commande explicite, on affiche l'aide.

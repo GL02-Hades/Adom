@@ -1035,14 +1035,15 @@ function buildCalendar(name, events) {
  */
 function exportIcs(paths, options = {}) {
   const { worker, client, year, now = new Date() } = options;
-  const fromWeek = options.fromWeek ?? DEFAULT_FROM_WEEK;
-  const toWeek = options.toWeek ?? DEFAULT_TO_WEEK;
+  const explicitFromWeek = options.fromWeek;
+  const explicitToWeek = options.toWeek;
   const source = paths.join(", ");
   const fail = (message, anomalies = []) => ({
     content: null,
     anomalies: [...anomalies, makeAnomaly("error", source, message)],
     summary: { plannings: 0, events: 0 },
   });
+  const validWeek = (value) => Number.isInteger(value) && value >= 1 && value <= MAX_WEEK;
 
   // 1. Options
   if (Boolean(worker) === Boolean(client)) {
@@ -1051,10 +1052,13 @@ function exportIcs(paths, options = {}) {
   if (!Number.isInteger(year)) {
     return fail(`invalid year "${year}"`);
   }
-  const validRange = Number.isInteger(fromWeek) && Number.isInteger(toWeek)
-    && fromWeek >= 1 && toWeek <= MAX_WEEK && fromWeek <= toWeek;
-  if (!validRange) {
-    return fail(`invalid week range ${fromWeek} to ${toWeek} (expected 1 <= from <= to <= ${MAX_WEEK})`);
+  if ((explicitFromWeek !== undefined && !validWeek(explicitFromWeek))
+    || (explicitToWeek !== undefined && !validWeek(explicitToWeek))) {
+    return fail(`invalid week range: expected 1 <= from <= to <= ${MAX_WEEK}`);
+  }
+  if (explicitFromWeek !== undefined && explicitToWeek !== undefined
+    && explicitFromWeek > explicitToWeek) {
+    return fail(`invalid week range ${explicitFromWeek} to ${explicitToWeek} (expected 1 <= from <= to <= ${MAX_WEEK})`);
   }
 
   // 2. Lecture des plannings (EF1)
@@ -1083,6 +1087,15 @@ function exportIcs(paths, options = {}) {
   const plannings = matching.filter((file) => file.errors === 0).map((file) => file.planning);
   if (plannings.length === 0) {
     return fail(`no valid planning for ${kind} "${query}"`, anomalies);
+  }
+  const coveredFrom = Math.min(...plannings.map((planning) => planning.period.firstWeek));
+  const coveredTo = Math.max(...plannings.map((planning) => planning.period.lastWeek));
+  const fromWeek = explicitFromWeek ?? coveredFrom;
+  const toWeek = explicitToWeek ?? coveredTo;
+  const validRange = Number.isInteger(fromWeek) && Number.isInteger(toWeek)
+    && fromWeek >= 1 && toWeek <= MAX_WEEK && fromWeek <= toWeek;
+  if (!validRange) {
+    return fail(`invalid week range ${fromWeek} to ${toWeek} (expected 1 <= from <= to <= ${MAX_WEEK})`);
   }
 
   // 6. Construction du calendrier

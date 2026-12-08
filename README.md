@@ -6,7 +6,7 @@ Environnement Node.js minimal, avec [Caporal.js](https://caporal.io/) (`@caporal
 
 ## Prérequis
 
-- Node.js >= 18
+- Node.js >= 18 (Node.js >= 22 recommandé pour les dépendances graphiques EF4/EF5)
 - npm
 
 ## Installation
@@ -23,12 +23,16 @@ npm start
 
 Sans argument, la commande affiche l'aide de la CLI.
 
-Commandes principales (EF1–EF3) :
+Commandes principales (EF1–EF7) :
 
 ```bash
 npm start -- validate <fichiers-ou-dossiers...> [--strict]
 npm start -- show <fichiers-ou-dossiers...> --client <nom> --week <semaine>
 npm start -- conflicts <fichiers-ou-dossiers...> [--week <semaine> | --from <semaine> --to <semaine>]
+npm start -- graphsem intervenant NULL --worker "C. Gross" --dir data_SujetA --out weekly_gross.svg --force
+npm start -- graphdist "M. Alberti" 20 --dir data_SujetA --out daily_alberti_s20.svg --force
+npm start -- import-ics agenda.ics --worker "M. Champs -- Infirmière" --year 2026 --output import --verify data_SujetA
+npm start -- export-ics data_SujetA --worker "C. Gross" --year 2026 --output exports/gross.ics
 ```
 
 Pour valider directement le jeu de données fourni :
@@ -52,7 +56,7 @@ absents, les tests correspondants sont ignorés avec un message explicite.
 ## Documentation
 
 La documentation détaillée est dans [`docs/README.md`](docs/README.md).
-Les problèmes rencontrés dans le cahier des charges, notamment pour EF1, EF2 et EF3, sont dans
+Les divergences/ambiguïtés du cahier des charges et les décisions prises sont dans
 [`docs/PROBLEMES_CDC.md`](docs/PROBLEMES_CDC.md).
 Le guide pour contribuer sans être développeur est dans
 [`CONTRIBUTING.md`](CONTRIBUTING.md).

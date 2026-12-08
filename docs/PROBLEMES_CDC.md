@@ -1,9 +1,8 @@
-# Problèmes du cahier des charges rencontrés pour EF1, EF6 et EF7
+# Problèmes du cahier des charges rencontrés pour EF1 à EF7
 
-Ce document ne recense que les incohérences, erreurs et ambiguïtés rencontrées lors de
-l'implémentation de **EF1 – Lecture et validation des fichiers PLA**, de
-**EF7 – Import iCalendar** et de **EF6 – Export iCalendar**. Les autres exigences seront
-ajoutées au fur et à mesure.
+Ce document recense les incohérences, erreurs et ambiguïtés rencontrées lors de
+l'implémentation des exigences **EF1 à EF7** (lecture/validation PLA, consultation,
+conflits, graphiques, export iCalendar, import iCalendar), ainsi que les décisions prises.
 
 Légende des types :
 
@@ -68,7 +67,7 @@ Légende des types :
 | # | Type | Réf. | Problème | Décision appliquée |
 |---|---|---|---|---|
 | I1 | Contradiction | EF7 – Entrées / Annexe B | Le dossier de sortie s'appelle `--out` dans EF7 et `--output` dans l'annexe B. | L'option s'appelle **`--output`**, comme dans l'annexe B (exemple concret d'utilisation). |
-| I2 | Contradiction | EF7 – Entrées, Traitements, Sorties / Annexe B | L'option de vérification s'appelle `--validate`, puis `--verifier` dans EF7, et `--verify` dans l'annexe B. | Le nom retenu est **`--verify`** (annexe B). L'option n'est pas encore implémentée (voir L5). |
+| I2 | Contradiction | EF7 – Entrées, Traitements, Sorties / Annexe B | L'option de vérification s'appelle `--validate`, puis `--verifier` dans EF7, et `--verify` dans l'annexe B. | Le nom retenu est **`--verify`** (annexe B), avec un dossier de plannings en argument (voir I12 à I16). |
 | I3 | Contradiction | Conventions communes / EF6, EF7, Annexe B | L'année est passée avec `--annee` dans les conventions et `--year` ailleurs. | L'option s'appelle **`--year`**. |
 | I4 | Ambiguïté | EF7 – Sorties | Le rapport doit compter les événements « arrondis », sans préciser le sens de l'arrondi. | Le **début est arrondi vers le bas** et la **fin vers le haut** à la demi-heure, pour que l'intervention soit couverte en entier. |
 | I5 | Erreur de grammaire | Fichier PLA d'intervenant – `indisponible` | `Indisponible (mot *(SP mot))` n'autorise que des mots, alors qu'un `SUMMARY` peut contenir n'importe quel texte (`:`, `(`, `;`, `,`…), ce qui produirait un fichier PLA invalide. | Les caractères interdits sont **remplacés par des espaces** ; un `SUMMARY` vide donne `Indisponible (Agenda)`. |
@@ -78,12 +77,17 @@ Légende des types :
 | I9 | Ambiguïté | EF7 – Sorties | Les notions d'événement « retenu » et « ignoré » ne sont pas définies. | **Retenu** : au moins une occurrence dans la plage demandée. **Ignoré** : tous les autres, y compris hors de la plage. |
 | I10 | Ambiguïté | EF7 – Sorties | Le nom des fichiers produits est donné par un exemple (`S1_19_Int_Champs.pla`), sans règle. | Le nom utilise le **dernier mot du nom de l'intervenant**, sans accents ni caractères spéciaux, comme dans le jeu de données (`S20_Int_Gross.pla`). |
 | I11 | Ambiguïté | Formats – import iCalendar | Seule la conversion des heures UTC (`Z`) est décrite ; le paramètre `TZID` (autre fuseau) n'est pas évoqué. | Une heure avec `TZID` est lue comme une **heure locale française**. |
+| I12 | Contradiction | EF7 – Traitements / Objectifs, Sorties | Le traitement 2 dit « si `--validate` est passé, valider le fichier ics », alors que les objectifs et les sorties parlent de vérifier la compatibilité avec les interventions prévues (« rapport de conflits si `--verifier` »), avec un dossier en argument. | `--verify <dossier>` vérifie la **compatibilité** avec les plannings du dossier. La validité du fichier `.ics` est toujours contrôlée, avec ou sans l'option. |
+| I13 | Ambiguïté | EF7 – Objectifs, Sorties | « Compatible avec les interventions prévues » n'est pas défini. | La **détection des conflits d'EF3** est réutilisée sur les fichiers produits et le dossier `--verify`, limitée à l'intervenant importé (C1, C2, C4…). Les créneaux « non vérifiables » d'EF3 sont ignorés : pour un intervenant importé, ce sont ses cases `Indisponible (...)`. |
+| I14 | Ambiguïté | EF7 – Traitements | Toute cellule importée est `Indisponible (...)` : une vraie visite chez un bénéficiaire serait donc toujours vue comme un conflit. | Avec `--verify`, un événement dont le `SUMMARY` contient le nom d'un bénéficiaire connu, ou dont le `LOCATION` contient son adresse (comparaison normalisée, mots entiers), devient la cellule **`Bénéficiaire (Adresse)`** ; sinon `Indisponible (...)`. |
+| I15 | Ambiguïté | EF7 – Sorties, Gestion des erreurs | Le CDC ne dit pas si un conflit empêche l'écriture des fichiers PLA. | Les fichiers sont **écrits**, puis le rapport de conflits est affiché. Le code retour vaut **`1`** s'il y a au moins un conflit (EF3 les classe en gravité « erreur »). Un fichier invalide du dossier `--verify` est ignoré avec un avertissement. |
+| I16 | Contradiction | ENF5 / EF3 | L'ENF5 impose des messages en anglais, tandis qu'EF3 produisait historiquement des messages en français. | Les rapports EF3/`conflicts` sont désormais en anglais (voir EF3-4). Le rapport EF7 reste en anglais (`Conflicts with`, `Summary`, anomalies). |
 
 ## 6. Points volontairement laissés de côté pour EF7
 
 | # | Sujet | Raison |
 |---|---|---|
-| L5 | Option `--verify` et reconnaissance d'un domicile connu (`SUMMARY`, `LOCATION`) | Dépend d'EF3 (détection des conflits). En attendant, toutes les cellules importées sont `Indisponible (...)`. |
+| L5 | Option `--verify` et reconnaissance d'un domicile connu (`SUMMARY`, `LOCATION`) | **Résolu** : implémentés (voir I12 à I16). |
 | L6 | Propriété `DURATION` (à la place de `DTEND`) | Non citée par le CDC : un événement sans `DTEND` est ignoré avec un avertissement. |
 | L7 | Exceptions de répétition (`EXDATE`) | Non citées par le CDC : elles ne sont pas prises en compte. |
 
@@ -101,6 +105,7 @@ Légende des types :
 | E8 | Ambiguïté | EF6 – Gestion des erreurs | Le traitement d'un fichier PLA invalide parmi les plannings lus n'est pas précisé. | Un fichier **de la personne demandée** qui contient une erreur est ignoré et ses erreurs sont affichées. Les anomalies des fichiers des autres personnes ne sont pas affichées. |
 | E9 | Décision | EF6 – Sorties | La construction des `UID` n'est pas précisée. | `UID` **stable** construit à partir de la personne, de l'année, de la semaine, du jour et du créneau, suffixé par `@adom-tiloint` : un nouvel export met à jour les événements au lieu de les dupliquer. `DTSTAMP` = date de génération en UTC. |
 | E10 | Ambiguïté | EF6 – Entrées | `--output` désigne un dossier pour EF7, mais l'export produit un seul fichier. | Pour EF6, `--output` est le **chemin du fichier `.ics`** ; son dossier est créé s'il n'existe pas. |
+| E11 | Décision | EF6 – Entrées | Le CDC indique « défaut : toutes les semaines couvertes » pour `--from/--to`, sans préciser si cela signifie la plage des fichiers de la personne ou 1–52. | Sans `--from/--to`, l'export utilise la **période couverte par les plannings sélectionnés** (min/max des semaines couvertes). Si une borne est fournie, seule cette borne remplace la valeur par défaut. |
 
 ## 8. Points volontairement laissés de côté pour EF6
 
@@ -125,3 +130,49 @@ Légende des types :
 | EF3-3 | Écart d'interface | EF3 – Entrées / Sorties | L'implémentation initiale acceptait un seul dossier et n'offrait pas l'écriture du rapport demandée par le CDC. | La commande accepte `<paths...>` (fichiers PLA et dossiers), et `--sortie <file>` écrit le rapport dans un fichier. Une erreur d'écriture est signalée explicitement et renvoie un code non nul. |
 | EF3-4 | Exigence transversale | ENF5 | Les messages EF2/EF3 et le résumé EF3 étaient en français, contrairement à l'obligation de messages utilisateur en anglais. Certaines erreurs du CLI étaient également écrites sur `stdout`. | Les messages et résumés EF2/EF3 sont en anglais ; les erreurs sont envoyées sur `stderr`, les résultats et avertissements sur `stdout`. |
 | EF3-5 | Dette d'implémentation | EF2 – affichage | Le CLI contenait une seconde implémentation du formatage grille/liste alors que `consult.js` expose déjà ces fonctions. | Le CLI réutilise maintenant `formaterPlanning` de `consult.js`, qui est l'unique point de formatage EF2. |
+
+## 11. Problèmes rencontrés pour EF4 et EF5 (graphiques SVG)
+
+L'implémentation des fonctionnalités **EF4** (`graphsem`) et **EF5** (`graphdist`) présente des choix d'interface et de gestion des erreurs qui s'écartent de la formulation stricte de l'annexe B et de certaines exigences transverses.
+
+### 1. Noms des commandes et signature des options
+
+* **Choix retenu :** Deux commandes dédiées (`adom graphsem` et `adom graphdist`) avec arguments positionnels et options `--dir`, `--out`, `--from`, `--to`, `--force`, `--strict`.
+* **Correspondance CDC :**
+
+| Élément du CDC | Implémentation retenue |
+|---|---|
+| `adom stats interventions <dossier>` | `adom graphsem <arg1> <arg2> --dir <dossier>` |
+| `adom stats workers <dossier>` | `adom graphdist <arg1> <arg2> --dir <dossier>` |
+| Cible EF4 `--client/--worker/--all` | `arg1` = `domicile`/`intervenant`/`ensemble` + `--client`/`--worker` |
+| EF5 `--client X` et `--week N` | arguments positionnels `<client>` `<week>` |
+| `--output fichier.svg` | `--out fichier.svg` |
+| plage EF4 défaut 1 à 52 | `--from/--to`, défaut 1 à 52 |
+
+* **Justification :** séparation claire des deux visualisations, paramètres obligatoires explicites, cohérence avec les autres commandes (`--out`, `--force`), et `--strict` cohérent avec EF1.
+
+### 2. Paramètre d'intégration au rapport d'activité (`NULL | OUI`) dans `graphsem`
+
+* **Choix retenu :** second argument obligatoire `NULL` ou `OUI`.
+* **Justification :** le CDC mentionne l'intégration au rapport sans mécanisme précis ; le paramètre rend le comportement déterministe et testable.
+
+### 3. Langue des messages d'erreur métier EF4/EF5
+
+* **Écart :** certains messages de validation d'arguments EF4/EF5 sont en français (`"Erreur sur arg1 ..."`, `"semaine incorrect"`, `"domicile incorrect"`, `"Le graphique n'est pas possible..."`).
+* **Justification :** ces libellés correspondent aux cas métier attendus pour Adom ; les anomalies EF1/IO restent en anglais. Écart ENF5 documenté.
+
+### 4. Gestion des erreurs et données manquantes dans `graphdist`
+
+* **Choix retenu :** distinction entre semaine invalide, domicile inconnu et absence de données couvrant la semaine ; pas de SVG vide trompeur.
+* **Écarts avec EF2 :** EF2 exige des erreurs détaillant personnes/périodes connues et traite plusieurs fichiers couvrant la semaine comme conflit C4. `graphdist` renvoie des messages synthétiques et fusionne les fichiers couvrant le même domicile.
+* **Justification :** pertinence visuelle du graphique, sortie stable, résilience aux plannings répartis sur plusieurs fichiers.
+
+### 5. Précondition « fichiers validés (EF1) » et lecture de secours
+
+* **Écart :** EF4/EF5 exigent des fichiers validés EF1. L'implémentation exécute `validatePaths()` et affiche les anomalies, puis complète la lecture avec un repli de secours (`readPlaFallback`) si les 48 lignes de créneaux sont lisibles.
+* **Justification :** éviter de perdre un graphique pour une anomalie mineure ; les anomalies restent visibles, `--strict` conserve un mode bloquant, les sources ne sont pas modifiées.
+
+### 6. Cible `ensemble` / `--all`
+
+* **Ambiguïté :** le CDC ne définit pas précisément `--all`.
+* **Décision :** `ensemble` agrège uniquement les plannings d'intervenants, pour compter chaque intervention une fois. Les valeurs CDC fournies concernent un domicile ou un intervenant.
