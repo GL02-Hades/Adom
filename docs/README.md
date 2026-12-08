@@ -128,7 +128,8 @@ d'intervenant au format PLA.
 
 ```bash
 adom import-ics <file> --worker "<Nom> -- <Fonction>" --output <dossier>
-                [--year <année>] [--from <semaine>] [--to <semaine>] [--force]
+                [--year <année>] [--from <semaine>] [--to <semaine>]
+                [--verify <dossier>] [--force]
 ```
 
 - `<file>` : le fichier `.ics` à importer.
@@ -136,6 +137,9 @@ adom import-ics <file> --worker "<Nom> -- <Fonction>" --output <dossier>
 - `--output` (obligatoire) : le dossier où écrire les fichiers PLA (créé s'il n'existe pas).
 - `--year` : l'année de l'agenda. Par défaut, l'année en cours, signalée par un message `Info`.
 - `--from` / `--to` : la plage de semaines ISO à importer (par défaut 1 à 52).
+- `--verify` : un dossier de plannings PLA de référence (ex. `data_SujetA/`). Les bénéficiaires
+  connus sont reconnus dans l'agenda, puis les fichiers produits sont comparés à ces plannings
+  (voir « Vérification » ci-dessous).
 - `--force` : autorise l'écrasement de fichiers PLA existants.
 
 Exemple, avec le fichier de test fourni :
@@ -173,13 +177,45 @@ Les fichiers produits peuvent être vérifiés avec EF1 : `node src/cli.js valid
    événement sur plusieurs jours (sauf fin à minuit le lendemain), sans `DTSTART` ou `DTEND`.
    Un événement annulé (`STATUS:CANCELLED`) est aussi ignoré.
 6. **Cellules** : chaque créneau occupé devient `Indisponible (SUMMARY)`. Les caractères interdits
-   par la grammaire du CDC sont remplacés par des espaces.
+   par la grammaire du CDC sont remplacés par des espaces. Avec `--verify`, un événement qui désigne
+   un bénéficiaire connu (son nom dans `SUMMARY` ou son adresse dans `LOCATION`) devient une vraie
+   cellule d'intervention, ex. `M. Jeannot (5, rue Parnas, 99117 Tiloint)`.
 7. **Conflits** : si deux événements tombent sur le même créneau, le premier est gardé, avec
    un avertissement.
 8. **Fichiers PLA** : un fichier par période de semaines identiques, nommé
    `S<début>(_<fin>)?_Int_<Nom>.pla`. Les semaines sans événement sont écrites avec des cellules
    `vide`, pour couvrir toute la plage demandée. Chaque fichier respecte le format PlanInfo et
    est relu sans erreur par EF1 (ENF2).
+
+### Vérification (`--verify`)
+
+Avec `--verify <dossier>`, l'import vérifie que l'agenda est **compatible avec les interventions
+prévues** (CDC, EF7) :
+
+1. les plannings du dossier sont lus avec EF1 ; les bénéficiaires connus sont reconnus dans l'agenda ;
+2. les fichiers PLA sont écrits normalement ;
+3. la **détection des conflits d'EF3** est lancée sur le dossier de sortie et le dossier `--verify`,
+   en ne gardant que les conflits de l'intervenant importé (C1, C2, C4…) ;
+4. un **rapport de conflits** est affiché, et leur nombre est ajouté au bilan.
+
+Exemple : dans le jeu de données, M. Alberti attend M. Champs chaque lundi de 10h30 à 11h00, mais
+l'agenda de M. Champs n'a rien à cette heure-là.
+
+```bash
+node src/cli.js import-ics test/data/champs.ics --worker "M. Champs -- Infirmière" --year 2026 --from 20 --to 24 --output import --verify data_SujetA
+```
+
+```text
+...
+Conflicts with data_SujetA:
+  C1 – week 20, lundi 10h30-11h00: Le domicile M Alberti attend Infirmière (M. Champs) ; le planning de M. Champs indique vide.
+  ...
+  C1 – week 24, lundi 10h30-11h00: Le domicile M Alberti attend Infirmière (M. Champs) ; le planning de M. Champs indique vide.
+
+Summary: 4 event(s) read, 2 retained, 2 ignored, 1 rounded; 4 PLA file(s) written; 5 conflict(s) found.
+```
+
+Les messages des conflits sont ceux d'EF3 (en français), comme dans la commande `conflicts`.
 
 ### Rapport et codes retour
 
@@ -193,13 +229,8 @@ Le bilan final reprend le rapport d'import demandé par le CDC :
 Un fichier PLA existant n'est **jamais écrasé** sans `--force` : une erreur est affichée.
 
 - `0` : import terminé sans erreur (des avertissements restent possibles) ;
-- `1` : au moins une erreur (options invalides, fichier illisible ou non iCalendar, fichier existant…).
+- `1` : au moins une erreur (options invalides, fichier illisible ou non iCalendar, fichier existant…) ou, avec `--verify`, au moins un conflit.
 
-### Pas encore implémenté
-
-- L'option `--verify` (vérification de compatibilité avec les plannings de domicile) et la
-  reconnaissance d'un domicile connu dans `SUMMARY`/`LOCATION` dépendent d'EF3 : en attendant,
-  toutes les cellules importées sont des cellules `Indisponible (...)`.
 
 ## 5. Commande `export-ics` (EF6)
 
@@ -340,7 +371,10 @@ explicite plutôt que de faire échouer toute la suite.
 Les tests d'EF7 (`test/ical.test.js`) s'appuient sur deux fichiers iCalendar d'exemple,
 placés dans `test/data/` : `sample.ics` (un événement) et `champs.ics` (quatre événements
 couvrant les cas retenus, arrondis et ignorés). Ils vérifient notamment que les fichiers PLA
-produits sont relus sans erreur par EF1 (ENF2).
+produits sont relus sans erreur par EF1 (ENF2). Pour l'option `--verify`, ils vérifient aussi la
+reconnaissance d'un bénéficiaire connu (par son nom ou son adresse), la détection d'un conflit C1
+quand l'intervenant est indisponible, l'absence de conflit quand le bénéficiaire est reconnu, et
+l'erreur quand le dossier `--verify` est introuvable.
 
 
 Les tests d'EF6 (dans le même fichier) vérifient la conversion semaine ISO → date, le
@@ -379,4 +413,4 @@ la détection des conflits (EF3) seront ajoutés avec cette fonctionnalité.
 ## 10. Suite du projet
 
 Les prochaines fonctionnalités à implémenter sont EF2 (consultation d'un planning),
-EF3 (détection des conflits), EF4/EF5 (graphiques) ainsi que l'option `--verify` d'EF7.
+EF3 (détection des conflits), EF4/EF5 (graphiques).
