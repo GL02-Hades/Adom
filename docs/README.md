@@ -551,12 +551,9 @@ les espaces superflus (dont l'espace avant une parenthèse).
 
 Les incohérences et ambiguïtés du cahier des charges rencontrées pour EF1, EF6 et EF7, ainsi que les décisions prises, sont recensées dans [PROBLEMES_CDC.md](./PROBLEMES_CDC.md).
 
-Les tests unitaires couvrent pour l'instant EF1, EF6 et EF7. Les tests demandés par l'ENF8 pour
+Les tests unitaires couvrent pour l'instant EF1, EF4, EF5 EF6 et EF7. Les tests demandés par l'ENF8 pour
 la détection des conflits (EF3) seront ajoutés avec cette fonctionnalité.
 
 ## 10. Suite du projet
 
-Les prochaines fonctionnalités à implémenter sont EF2 (consultation d'un planning),
-EF3 (détection des conflits), EF4/EF5 (graphiques) ainsi que l'option `--verify` d'EF7.
-
-EF4 (`graphsem`) et EF5 (`graphdist`) sont désormais implémentés dans `src/graph.js` et exposés dans `src/cli.js`.
+Toutes les fonctionnalité sont implémentés
