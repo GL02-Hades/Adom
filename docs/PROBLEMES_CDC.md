@@ -116,3 +116,33 @@ Légende des types :
 |---|---|---|---|---|
 | EF2-1 | Ambiguïté | EF2 – Recherche d'une personne | Le CDC demande de retrouver une personne par son nom normalisé, mais ne fournit aucune liste de personnes ni de règle pour les noms identiques après normalisation. Il ne précise pas non plus comment distinguer, par exemple, un client et un intervenant ayant la même clé normalisée. | En l'absence de liste de référence, l'index est construit à partir des personnes des plannings PLA valides : clé = nom normalisé, valeur = type (`home` ou `worker`). Le type demandé par `--client` ou `--worker` sert à choisir les plannings correspondants ; si le nom n'existe que sous l'autre type, la recherche renvoie `wrong-type`. **À confirmer** : le CDC doit préciser si le type demandé suffit à distinguer deux personnes ayant le même nom normalisé. Ajouter/valider des tests où une même clé existe en `home` et en `worker`, ainsi que le cas où elle n'existe que sous le type opposé. |
 
+# 10 Problèmes du cahier des charges rencontrés pour EF5,EF6
+
+## Fonctionnalités EF4 et EF5 (Génération de graphiques SVG)
+
+L'implémentation des fonctionnalités **EF4** (`graphsem`) et **EF5** (`graphdist`) présente plusieurs choix d'interface et de gestion des erreurs qui s'écartent de la formulation stricte de l'annexe B et de certaines exigences transverses du cahier des charges. Ces adaptations visent à lever les ambiguïtés fonctionnelles et à assurer une utilisation cohérente en ligne de commande.
+
+### 1. Noms des commandes et signature des options (`graphsem` et `graphdist` vs `stats interventions`/`workers`)
+
+* **Choix retenu :** Exposition de deux commandes dédiées directement à la racine de la CLI (`adom graphsem` et `adom graphdist`), accompagnées de paramètres positionnels explicites (`<arg1> <arg2>`) et des options `--dir` (dossier source par défaut `.`) et `--out` (fichier SVG de sortie avec valeur par défaut explicite).
+* **Justification :**
+  * **Séparation des responsabilités :** regrouper sous une même sous-commande `stats` deux visualisations aux entrées hétérogènes (une plage de semaines et un mode d'agrégation d'un côté ; un bénéficiaire unique et une semaine précise de l'autre) rendait la syntaxe Caporal.js confuse et multipliait les combinaisons d'options mutuellement exclusives.
+  * **Ergonomie en ligne de commande :** l'usage d'arguments positionnels courts pour les paramètres obligatoires (`domicile | intervenant | ensemble` et `NULL | OUI` pour EF4 ; `<client>` et `<semaine>` pour EF5) simplifie l'appel courant et évite les oublis d'options.
+  * **Valeurs par défaut sûres :** l'ajout de `--dir` (défaut `.`) et `--out` (`weekly_interventions.svg` / `daily_workers.svg`) associés à `--force` permet d'exécuter rapidement les commandes sur le répertoire courant tout en protégeant les fichiers existants contre l'écrasement accidentel (cohérence avec EF6 et EF7).
+
+### 2. Paramètre d'intégration au rapport d'activité (`NULL | OUI`) dans `graphsem` (EF4)
+
+* **Choix retenu :** Passage explicite d'un second argument obligatoire `NULL` ou `OUI` dans `graphsem` pour contrôler le format de sortie SVG (graphique autonome ou encapsulé dans une balise `<section class="rapport-activite" data-integration="OUI">` avec récapitulatif et légende).
+* **Justification :** Le cahier des charges mentionne l'intégration possible des graphiques dans un rapport d'activité sans préciser le mécanisme d'export ou de balisage attendu. Rendre ce mode explicite via un paramètre binaire (`NULL | OUI`) garantit un comportement déterministe, testable automatiquement et directement exploitable pour une intégration documentaire ultérieure sans altérer le rendu SVG brut lorsque `NULL` est choisi.
+
+### 3. Langue des messages d'erreur de validation des arguments (français vs ENF5)
+
+* **Choix retenu :** Conservation de messages d'erreur en français pour les contrôles de saisie propres aux commandes `graphsem` et `graphdist` (`"Erreur sur arg1 : ..."`, `"Erreur sur arg2 : ..."`, `"semaine incorrect"`, `"domicile incorrect"`, `"Le graphique n'est pas possible car il manque une data : erreur"`), tandis que les erreurs techniques d'entrée/sortie et d'anomalies PLA restent en anglais conformément à l'ENF5.
+* **Justification :** Les libellés en français correspondent aux spécifications de recettes fonctionnelles définies lors de la conception des cas d'utilisation EF4/EF5 afin de fournir un retour immédiatement intelligible aux utilisateurs francophones de l'association Adom lors d'une erreur de paramètre métier (mode cible, semaine ou domicile inconnu).
+
+### 4. Gestion des erreurs et données manquantes dans `graphdist` (EF5 vs EF2)
+
+* **Choix retenu :** Distinction explicite entre une semaine invalide (`semaine incorrect`), un domicile inconnu (`domicile incorrect`) et l'absence de données couvrant ce domicile sur la semaine demandée (`Le graphique n'est pas possible car il manque une data : erreur`), avec arrêt du traitement et code de retour `1` sans génération de fichier SVG vide. De plus, lorsque plusieurs fichiers PLA couvrent un même domicile sur la semaine demandée, leurs cellules non vides sont fusionnées plutôt que de rejeter la requête.
+* **Justification :**
+* **Pertinence visuelle :** contrairement à une consultation textuelle (EF2) qui peut afficher un planning vide ou un simple message informatif, générer un graphique SVG à barres nulles lorsqu'aucun planning ne couvre la semaine induirait en erreur sur l'activité réelle du domicile. Le blocage explicite évite la production de graphiques trompeurs.
+* **Résilience des données :** la fusion multi-fichiers et la lecture de secours (`readPlaFallback`) permettent de produire un graphique exploitable même lorsque le planning d'un domicile est réparti sur plusieurs fichiers ou comporte des anomalies mineures de formatage tolérées par EF1.
