@@ -495,6 +495,60 @@ function makeUnavailableCell(summary) {
   return `Indisponible (${cleaned || "Agenda"})`;
 }
 
+
+/**
+ * Prépare la liste des domiciles connus (plannings "home" lus par EF1), pour
+ * reconnaître un bénéficiaire dans un événement importé (option --verify).
+ * Une même personne peut avoir plusieurs fichiers : elle n'est gardée qu'une fois.
+ * @param {Object[]} plannings Plannings produits par EF1.
+ * @returns {{normalized: string, address: string, cell: string}[]}
+ */
+function indexHomes(plannings) {
+  const homes = new Map();
+  for (const planning of plannings) {
+    if (!planning || planning.type !== "home" || !planning.person) {
+      continue;
+    }
+    const { normalized, civility, name, address } = planning.person;
+    if (homes.has(normalized)) {
+      continue;
+    }
+    const title = civility === "M" ? "M." : civility;
+    homes.set(normalized, {
+      normalized,
+      address: normalizeName(address),
+      // Cellule d'intervenant "Bénéficiaire (Adresse)" de la grammaire du CDC.
+      cell: `${title} ${name} (${address})`,
+    });
+  }
+  return [...homes.values()];
+}
+
+/**
+ * Indique si un texte normalisé contient une suite de mots entiers.
+ * Ex. "soins m jeannot" contient "m jeannot", mais "m jeannotte" ne le contient pas.
+ * @param {string} text
+ * @param {string} words
+ * @returns {boolean}
+ */
+function containsWords(text, words) {
+  return words !== "" && ` ${text} `.includes(` ${words} `);
+}
+
+/**
+ * Cherche le domicile connu désigné par un événement : son nom dans SUMMARY,
+ * ou son adresse dans LOCATION (comparaison normalisée, mots entiers).
+ * @param {{summary: string, location: string}} occurrence
+ * @param {{normalized: string, address: string, cell: string}[]} homes
+ * @returns {{normalized: string, address: string, cell: string}|null}
+ */
+function matchHome(occurrence, homes) {
+  const summary = normalizeName(occurrence.summary || "");
+  const location = normalizeName(occurrence.location || "");
+  return homes.find((home) =>
+    containsWords(summary, home.normalized) || containsWords(location, home.address)) || null;
+}
+
 /**
  * Formate un créneau pour les messages, ex. 13 -> "06h30".
  * @param {number} slot
@@ -511,9 +565,10 @@ function formatSlot(slot) {
  * avertissement est émis (CDC, EF7), une seule fois par occurrence.
  * @param {Object[]} occurrences Occurrences produites par expandEvent().
  * @param {string} filePath Utilisé dans les anomalies.
+ * @param {{normalized: string, address: string, cell: string}[]} [homes] Domiciles connus (--verify).
  * @returns {{grids: Map<number, string[][]>, anomalies: Object[]}}
  */
-function buildWeekGrids(occurrences, filePath) {
+function buildWeekGrids(occurrences, filePath, homes = []) {
   const grids = new Map();
   const anomalies = [];
 
@@ -522,7 +577,9 @@ function buildWeekGrids(occurrences, filePath) {
       grids.set(occurrence.week, Array.from({ length: SLOTS_PER_DAY }, () => new Array(DAY_COUNT).fill(EMPTY_CELL)));
     }
     const grid = grids.get(occurrence.week);
-    const cell = makeUnavailableCell(occurrence.summary);
+    // Bénéficiaire reconnu (--verify) : vraie cellule d'intervention ; sinon Indisponible.
+    const home = matchHome(occurrence, homes);
+    const cell = home ? home.cell : makeUnavailableCell(occurrence.summary);
     let conflictSlot = null;
 
     for (let slot = occurrence.startSlot; slot < occurrence.endSlot; slot += 1) {
@@ -635,7 +692,8 @@ const MAX_WEEK = 53;
  * Importe un fichier iCalendar : calcule les fichiers PLA à produire et le
  * rapport d'import, sans rien écrire sur le disque (voir writePlaFiles()).
  * @param {string} icsPath Fichier .ics à importer.
- * @param {{worker: string, year: number, fromWeek?: number, toWeek?: number}} options
+ * @param {{worker: string, year: number, fromWeek?: number, toWeek?: number, homes?: Object[]}} options
+ * homes : domiciles connus préparés par indexHomes() (option --verify).
  * @returns {{files: {fileName: string, firstWeek: number, lastWeek: number, content: string}[],
  *            report: {read: number, retained: number, ignored: number, rounded: number},
  *            anomalies: Object[]}}
@@ -692,7 +750,7 @@ function importIcs(icsPath, options) {
   }
 
   // 4. Grilles, puis un fichier PLA par période de semaines identiques.
-  const built = buildWeekGrids(occurrences, icsPath);
+  const built = buildWeekGrids(occurrences, icsPath, options.homes || []);
   anomalies.push(...built.anomalies);
 
   const files = groupPeriods(built.grids, fromWeek, toWeek).map((period) => ({
@@ -1105,5 +1163,7 @@ module.exports = {
   buildEvents,
   buildCalendar,
   exportIcs,
-  writeIcsFile
+  writeIcsFile,
+  indexHomes,
+  matchHome,
 };

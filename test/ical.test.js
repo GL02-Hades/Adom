@@ -22,7 +22,7 @@ const {
   parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, isoWeekToDate, toSlot, expandEvent,
   makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles, 
   groupInterventions, slotToIcsDateTime, escapeIcsText, foldLine, buildEvents, buildCalendar, exportIcs,
-  writeIcsFile
+  writeIcsFile, indexHomes, matchHome
 } = require("../src/ical");
 
 
@@ -672,3 +672,52 @@ test("writeIcsFile : n'écrase pas sans force, écrase avec force", () => {
   assert.equal(forced.written, target);
   assert.equal(afterForced, "nouveau");
 });
+
+// 17. Import : reconnaissance des domiciles connus (EF7, --verify)
+
+const HOME_JEANNOT = {
+  type: "home",
+  person: {
+    raw: "M Jeannot", normalized: "m jeannot", civility: "M", name: "Jeannot",
+    address: "5, rue Parnas, 99117 Tiloint",
+  },
+};
+const JEANNOT_CELL = "M. Jeannot (5, rue Parnas, 99117 Tiloint)";
+
+test("indexHomes garde chaque domicile une seule fois et prépare sa cellule", () => {
+  const homes = indexHomes([HOME_JEANNOT, HOME_JEANNOT, fakePlanning("worker"), null]);
+  assert.equal(homes.length, 1);
+  assert.equal(homes[0].cell, JEANNOT_CELL);
+});
+
+test("matchHome reconnaît un domicile par son nom (SUMMARY) ou son adresse (LOCATION)", () => {
+  const homes = indexHomes([HOME_JEANNOT]);
+  assert.equal(matchHome({ summary: "Soins M. Jeannot", location: "" }, homes).cell, JEANNOT_CELL);
+  assert.equal(matchHome({ summary: "Visite", location: "5, rue Parnas, 99117 Tiloint" }, homes).cell, JEANNOT_CELL);
+  assert.equal(matchHome({ summary: "Tournée matin", location: "" }, homes), null);
+  assert.equal(matchHome({ summary: "M. Jeannotte", location: "" }, homes), null);
+});
+
+test("buildWeekGrids écrit la cellule du bénéficiaire reconnu, Indisponible sinon", () => {
+  const occurrences = [
+    { week: 20, day: 0, startSlot: 13, endSlot: 14, summary: "M. Jeannot", location: "" },
+    { week: 20, day: 1, startSlot: 13, endSlot: 14, summary: "Formation", location: "" },
+  ];
+  const grid = buildWeekGrids(occurrences, "test.ics", indexHomes([HOME_JEANNOT])).grids.get(20);
+  assert.equal(grid[13][0], JEANNOT_CELL);
+  assert.equal(grid[13][1], "Indisponible (Formation)");
+});
+
+test("un fichier PLA avec un bénéficiaire reconnu est relu sans erreur par EF1 (ENF2)", () => {
+  const occurrences = [{ week: 20, day: 0, startSlot: 13, endSlot: 15, summary: "M. Jeannot", location: "" }];
+  const grid = buildWeekGrids(occurrences, "test.ics", indexHomes([HOME_JEANNOT])).grids.get(20);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const filePath = path.join(directory, plaFileName(WORKER, 20, 20));
+  fs.writeFileSync(filePath, renderPla(WORKER, grid), "utf8");
+
+  const result = parsePlaFile(filePath);
+  fs.rmSync(directory, { recursive: true, force: true });
+
+  assert.deepEqual(result.anomalies.filter((item) => item.severity === "error"), []);
+});
+
