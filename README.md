@@ -79,12 +79,15 @@ Adom/
 │   └── planningInterv/
 │       ├── *.pla
 ├── docs/
+|   ├── exemples_graphiques
+|   |  └──...
 │   ├── README.md
 │   └── PROBLEMES_CDC.md
 ├── src/
 │   ├── cli.js
 │   ├── conflict.js
 │   ├── consult.js
+|   ├── graph.js    
 │   ├── ical.js
 │   └── pla.js
 └── test/
@@ -93,6 +96,7 @@ Adom/
     │   └── sample.ics
     ├── conflict.test.js
     ├── consult.test.js
+    ├── graph.test.js
     ├── ical.test.js
     └── pla.test.js
 ```
