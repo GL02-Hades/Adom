@@ -17,6 +17,7 @@ const pkg = require("../package.json");
 const { validatePaths } = require("./pla");
 const { importIcs, writePlaFiles, exportIcs, writeIcsFile } = require("./ical");
 const { consult, normaliserJour, JOURS, fusionnerInterventions } = require("./consult");
+const { detectConflicts, formatTime } = require("./conflict");
 
 /**
  * Formate l'emplacement d'une anomalie : fichier:ligne:colonne.
@@ -339,6 +340,115 @@ program
       return;
     }
     console.log(formaterPlanning(resultat.planning, { format, full, day, week: resultat.week }));
+  });
+
+// ----------------------------------------------------------------------------
+// EF3 : rapport de conflits croisés affiché dans le terminal.
+function nomBrutAffiche(value) {
+  // La lecture de certaines anciennes données omet le point de M.; le rendu garde
+  // la civilité telle qu'elle apparaît dans l'en-tête PLA.
+  return String(value || "").replace(/^M (?!\.)/, "M. ");
+}
+function valeurCellule(value) { return value && value !== "vide" ? value : "vide"; }
+function detailsConflit(c) {
+  const d = c.versionDomicile || {};
+  const i = c.versionIntervenant || {};
+  const home = nomBrutAffiche(d.domicile || (d.domiciles || []).map((x) => x.client).join(", "));
+  const worker = nomBrutAffiche(i.intervenant || d.intervenantAttendu || "");
+  if (c.type === "C1") return `Domicile ${home} attend ${d.role} (${worker}) ; planning de ${worker} : ${valeurCellule(i.valeur)}${i.valeur && i.valeur !== "vide" && i.domicileObserve && !i.valeur.includes("(") ? ` (${i.domicileObserve})` : ""}.`;
+  if (c.type === "C2") return `Planning de ${worker} : ${valeurCellule(i.valeur)} ; domicile ${home} : ${valeurCellule(d.valeur)}${d.intervenantObserve ? ` (${d.intervenantObserve})` : ""}`;
+  if (c.type === "C3") {
+    const domiciles = (d.domiciles || []).map((x) => `${nomBrutAffiche(x.client)} (${x.address}) attend ${x.intervenant}`).join(" ; ");
+    return `Intervenant ${worker} planifié dans plusieurs domiciles : ${domiciles} ; planning intervenant : ${valeurCellule(i.valeur)}`;
+  }
+  if (c.type === "C4") return `Plusieurs fichiers couvrent cette semaine : ${(c.fichiers || []).join(", ")}`;
+  return c.message || "Conflit";
+}
+function formaterRapportConflits(result) {
+  const lignes = [];
+  const groups = result.groups || {};
+  const parSemaine = groups.parSemaine || {};
+  const nonVerifiables = result.nonVerifiables || [];
+  const semaines = [...new Set([
+    ...Object.keys(parSemaine),
+    ...nonVerifiables.map((item) => String(item.week)),
+  ])].sort((a, b) => Number(a) - Number(b));
+  for (const weekKey of semaines) {
+    const week = Number(weekKey);
+    const conflicts = parSemaine[weekKey] || [];
+    const evenements = [
+      ...conflicts.map((conflict) => ({
+        jour: conflict.jour,
+        slotIndex: conflict.slotIndex,
+        conflict,
+        personnes: (conflict.personnes || []).map(nomBrutAffiche),
+      })),
+      ...nonVerifiables
+        .filter((item) => item.week === week)
+        .map((nv) => ({
+          jour: nv.jour,
+          slotIndex: nv.slotIndex,
+          nv,
+          personnes: [nv.personne, nv.intervenant, nv.domicile].filter(Boolean).map(nomBrutAffiche),
+        })),
+    ];
+    const personnes = [...new Set(evenements.flatMap((event) => event.personnes))]
+      .sort((a, b) => a.localeCompare(b, "fr"));
+    for (const personne of personnes) {
+      lignes.push(`S${week} — ${personne}`);
+      const evenementsDePersonne = evenements
+        .filter((event) => event.personnes.includes(personne))
+        .sort((a, b) =>
+          (a.jour ? JOURS.indexOf(a.jour) : -1) - (b.jour ? JOURS.indexOf(b.jour) : -1) ||
+          (a.slotIndex ?? -1) - (b.slotIndex ?? -1) ||
+          (a.conflict?.type || "NV").localeCompare(b.conflict?.type || "NV"));
+      for (const event of evenementsDePersonne) {
+        if (event.nv) {
+          const nv = event.nv;
+          const debut = nv.debut || (nv.slotIndex === undefined ? "" : formatTime(nv.slotIndex));
+          const fin = nv.fin || (nv.slotIndex === undefined ? "" : formatTime(nv.slotIndex + 1));
+          const plage = debut ? `${debut}${fin ? `–${fin}` : ""} ` : "";
+          lignes.push(`${nv.jour || "Période"} ${plage}[NV] ${nv.message}`);
+        } else {
+          const conflict = event.conflict;
+          const plage = conflict.debut == null ? "" : `${conflict.debut}–${conflict.fin} `;
+          lignes.push(`${conflict.jour || "Période"} ${plage}[${conflict.type}] ${detailsConflit(conflict)}`);
+        }
+      }
+    }
+  }
+  const counts = result.summary?.parType || { C1: 0, C2: 0, C3: 0, C4: 0 };
+  lignes.push("Résumé");
+  lignes.push(`Conflits : C1 ${counts.C1 || 0}, C2 ${counts.C2 || 0}, C3 ${counts.C3 || 0}, C4 ${counts.C4 || 0}`);
+  lignes.push(`Créneaux non vérifiables : ${result.summary?.nonVerifiables ?? nonVerifiables.length}`);
+  if (result.invalidFiles?.length) {
+    const fichiers = result.invalidFiles.map((file) => file.path).join(", ");
+    lignes.push(`Fichiers invalides ignorés : ${result.invalidFiles.length} (${fichiers})`);
+  }
+  return lignes.join("\n");
+}
+program
+  .command("conflicts", "Afficher les conflits entre plannings (EF3)")
+  .argument("<dossier>", "Dossier contenant des fichiers PLA")
+  .option("--from <week>", "Première semaine")
+  .option("--to <week>", "Dernière semaine")
+  .option("--week <week>", "Semaine précise")
+  .option("--client <name>", "Filtrer un domicile")
+  .option("--worker <name>", "Filtrer un intervenant")
+  .action(({ args, options }) => {
+    const integerOption = (value) => value === undefined ? undefined : (/^\d+$/.test(String(value)) ? Number(value) : NaN);
+    const from = integerOption(options.from), to = integerOption(options.to), week = integerOption(options.week);
+    if (Number.isNaN(from) || Number.isNaN(to) || Number.isNaN(week) || (week !== undefined && (from !== undefined || to !== undefined))) {
+      console.error("Error: --from, --to et --week doivent être des semaines entières; --week ne se combine pas avec --from/--to.");
+      process.exitCode = 2; return;
+    }
+    const result = detectConflicts({ paths: args.dossier, from, to, week, client: options.client, worker: options.worker });
+    if (!result.ok) {
+      console.error(`Error: ${result.message}`);
+      process.exitCode = ["INVALID_RANGE", "INVALID_FILTER"].includes(result.code) ? 2 : 3;
+      return;
+    }
+    console.log(formaterRapportConflits(result));
   });
 
 // Sans commande explicite, on affiche l'aide.
