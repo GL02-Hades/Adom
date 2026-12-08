@@ -55,14 +55,14 @@ function formatTime(index) {
 function getRange(options) {
   if (options.week !== undefined) {
     if (!Number.isInteger(options.week) || options.week < MIN_WEEK || options.week > MAX_WEEK) {
-      return { ok: false, code: "INVALID_RANGE", message: "La semaine doit être un entier compris entre 1 et 53." };
+      return { ok: false, code: "INVALID_RANGE", message: "Week must be an integer between 1 and 53." };
     }
     return { ok: true, range: { from: options.week, to: options.week } };
   }
   const from = options.from === undefined ? 1 : options.from;
   const to = options.to === undefined ? 52 : options.to;
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < MIN_WEEK || to > MAX_WEEK || from > to) {
-    return { ok: false, code: "INVALID_RANGE", message: "La plage doit être composée de semaines entières comprises entre 1 et 53, avec from inférieur ou égal à to." };
+    return { ok: false, code: "INVALID_RANGE", message: "Week range must use integers between 1 and 53, with from less than or equal to to." };
   }
   return { ok: true, range: { from, to } };
 }
@@ -144,7 +144,7 @@ function detectConflicts(options = {}) {
   if (!rangeResult.ok) return { ok: false, code: rangeResult.code, message: rangeResult.message };
   const range = rangeResult.range;
   if (options.client !== undefined && options.worker !== undefined) {
-    return { ok: false, code: "INVALID_FILTER", message: "Un seul filtre client ou worker peut être fourni." };
+    return { ok: false, code: "INVALID_FILTER", message: "Only one of --client or --worker may be provided." };
   }
   const paths = options.paths ?? options.dossier;
   const inputPaths = paths === undefined ? [] : (Array.isArray(paths) ? paths : [paths]);
@@ -167,7 +167,7 @@ function detectConflicts(options = {}) {
     anomalies: (report.anomalies || []).filter((item) => item.file === file.path && !/^overlapping periods for /.test(item.message)),
   }));
   if (plannings.length === 0) {
-    return { ok: false, code: "NO_VALID_FILE", message: "Aucun fichier PLA valide et exploitable n'a été trouvé.", details: { invalidFiles } };
+    return { ok: false, code: "NO_VALID_FILE", message: "No valid, usable PLA file was found.", details: { invalidFiles } };
   }
 
   const filter = options.client !== undefined
@@ -177,7 +177,7 @@ function detectConflicts(options = {}) {
   if (filter) {
     const found = findPerson(filter.value, filter.type, plannings);
     if (found.status !== "found") {
-      return { ok: false, code: "UNKNOWN_PERSON", message: `Personne inconnue : ${filter.value}.`, details: { person: filter.value, type: filter.type } };
+      return { ok: false, code: "UNKNOWN_PERSON", message: `Unknown person: ${filter.value}.`, details: { person: filter.value, type: filter.type } };
     }
     filterNormalized = found.person.normalized;
   }
@@ -211,7 +211,7 @@ function detectConflicts(options = {}) {
         personnes: [p.person.raw], fichiers: group.map((item) => item.source.path),
         versionDomicile: p.type === "home" ? { fichiers: group.map((item) => item.source.fileName) } : null,
         versionIntervenant: p.type === "worker" ? { fichiers: group.map((item) => item.source.fileName) } : null,
-        message: `Plusieurs fichiers de ${p.person.raw} couvrent la semaine ${week}.`,
+        message: `Multiple files for ${p.person.raw} cover week ${week}.`,
       });
     }
 
@@ -237,7 +237,7 @@ function detectConflicts(options = {}) {
         addConflict(conflicts, seen, makeSlotConflict("C3", week, day, slot, names,
           { domiciles: items.map((item) => ({ client: item.home.person.raw, address: item.home.person.address, intervenant: item.role })) },
           worker ? { intervenant: worker.person.raw, valeur: getCell(worker, day, slot) } : null,
-          `Le même intervenant est planifié dans plusieurs domiciles au même créneau : ${items.map((item) => item.home.person.raw).join(", ")}.`));
+          `The same worker is scheduled at multiple homes in the same time slot: ${items.map((item) => item.home.person.raw).join(", ")}.`));
       }
     }
 
@@ -255,7 +255,7 @@ function detectConflicts(options = {}) {
               seenNonVerifiable.add(key);
               nonVerifiables.push({ week, jour: JOURS[day], slotIndex: slot, debut: formatTime(slot), fin: formatTime(slot + 1),
                 personne: homeCell.detail, role: homeCell.label, domicile: home.person.raw, adresse: home.person.address,
-                source: "domicile", message: `Intervenant ${homeCell.detail} désigné mais aucun planning valide n'est chargé.` });
+                source: "domicile", message: `Worker ${homeCell.detail} is assigned but no valid worker planning is loaded.` });
             }
           }
         } else if (selected(home, worker)) {
@@ -268,7 +268,7 @@ function detectConflicts(options = {}) {
               [home.person.raw, worker.person.raw],
               { domicile: home.person.raw, adresse: home.person.address, intervenantAttendu: worker.person.raw, role: homeCell.label, valeur: homeText },
               { intervenant: worker.person.raw, domicileAttendu: workerCell?.label || null, adresseAttendue: workerCell?.detail || null, domicileObserve: workerHome?.person.raw || null, valeur: workerCellText || "vide" },
-              `Le domicile ${home.person.raw} attend ${homeCell.label} (${worker.person.raw}) ; le planning de ${worker.person.raw} indique ${workerCellText || "vide"}.`));
+              `Home ${home.person.raw} expects ${homeCell.label} (${worker.person.raw}); ${worker.person.raw}'s planning lists ${workerCellText || "empty"}.`));
           }
         }
       }
@@ -278,7 +278,7 @@ function detectConflicts(options = {}) {
     for (const worker of workers) for (let day = 0; day < JOURS.length; day += 1) for (let slot = 0; slot < SLOT_COUNT; slot += 1) {
       const workerText = getCell(worker, day, slot);
       const workerCell = parseCell(workerText);
-      if (!workerCell) continue;
+      if (!workerCell || normalizeName(workerCell.label) === "indisponible") continue;
       const home = byHome.get(normalizeName(workerCell.label));
       if (!home) {
         if (selected(null, worker)) {
@@ -287,7 +287,7 @@ function detectConflicts(options = {}) {
             seenNonVerifiable.add(key);
             nonVerifiables.push({ week, jour: JOURS[day], slotIndex: slot, debut: formatTime(slot), fin: formatTime(slot + 1),
               personne: workerCell.label, adresse: workerCell.detail, intervenant: worker.person.raw,
-              source: "intervenant", message: `Domicile ${workerCell.label} indiqué mais aucun planning valide n'est chargé.` });
+              source: "intervenant", message: `Home ${workerCell.label} is listed but no valid home planning is loaded.` });
           }
         }
         continue;
@@ -301,7 +301,7 @@ function detectConflicts(options = {}) {
           [worker.person.raw, home.person.raw],
           { domicile: home.person.raw, adresse: home.person.address, intervenantObserve: homeCell?.detail || null, valeur: homeText || "vide" },
           { intervenant: worker.person.raw, domicileAttendu: home.person.raw, adresseAttendue: workerCell.detail, valeur: workerText },
-          `Le planning de ${worker.person.raw} indique ${home.person.raw} ; le planning de ${home.person.raw} indique ${homeText || "vide"}.`));
+          `Worker ${worker.person.raw} lists ${home.person.raw}; the planning for ${home.person.raw} lists ${homeText || "empty"}.`));
       }
     }
   }

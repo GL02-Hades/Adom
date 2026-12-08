@@ -58,7 +58,7 @@ test("consult returns structured errors for invalid week, unknown person, wrong 
   assert.deepEqual(consult(HOME_FILE, { person: "M. Alberti", type: "home", week: 54 }), {
     ok: false,
     code: "INVALID_WEEK",
-    message: "La semaine doit être un entier compris entre 1 et 53.",
+    message: "Week must be an integer between 1 and 53.",
     details: { week: 54 },
   });
   assert.equal(consult(HOME_FILE, { person: "Personne inconnue", type: "home", week: 1 }).code, "UNKNOWN_PERSON");

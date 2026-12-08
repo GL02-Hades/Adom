@@ -57,7 +57,7 @@ test("C1 : domicile affecte l'intervenant alors que son planning est vide", () =
   assert.equal(item.jour, "lundi");
   assert.equal(item.debut, "06h30");
   assert.equal(item.versionIntervenant.valeur, "vide");
-  assert.match(item.message, /M Alberti attend Infirmière \(C\. Gross\)/);
+  assert.match(item.message, /M Alberti expects Infirmière \(C\. Gross\)/);
 });
 
 test("C2 : planning intervenant affecte un domicile vide", () => {
@@ -69,6 +69,17 @@ test("C2 : planning intervenant affecte un domicile vide", () => {
   assert.equal(result.summary.parType.C2, 1);
   assert.equal(result.conflicts[0].versionDomicile.valeur, "vide");
   assert.equal(result.conflicts[0].versionIntervenant.domicileAttendu, "M Alberti");
+});
+
+test("C2 ignores worker unavailability cells instead of treating them as homes", () => {
+  const home = creerPla("S20_Dom_Alberti-indisponible.pla", "home", "M. Alberti");
+  const worker = creerPla("S20_Int_Gross-indisponible.pla", "worker", "C. Gross", [
+    { index: 13, day: 0, text: "Indisponible (Congé)" },
+  ]);
+  const result = detectConflicts({ paths: [home, worker], week: 20 });
+
+  assert.equal(result.conflicts.length, 0);
+  assert.equal(result.nonVerifiables.length, 0);
 });
 
 test("C3 : le même intervenant apparaît dans deux domiciles au même créneau", () => {

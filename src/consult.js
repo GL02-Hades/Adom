@@ -134,7 +134,7 @@ function filtrerParJour(interventions, jour) {
  * @returns {string}
  */
 function formaterListe(interventions) {
-  if (interventions.length === 0) return "Aucune intervention pour cette semaine.";
+  if (interventions.length === 0) return "No interventions for this week.";
   return interventions.map((item) =>
     `${item.day} ${formaterHeure(item.start)}–${formaterHeure(item.end)} ${item.text}`,
   ).join("\n");
@@ -158,21 +158,26 @@ function formaterGrille(planning, afficherVides = false, jourFiltre) {
     nombre += 1;
     lignes.push(`${formaterHeure(index)} | ${cellules.map((cellule) => cellule === "vide" ? "" : cellule).join(" | ")}`);
   }
-  if (nombre === 0) return `${lignes.join("\n")}\nAucun créneau renseigné.`;
+  if (nombre === 0) return `${lignes.join("\n")}\nNo time slots are filled in.`;
   return lignes.join("\n");
 }
 
 /**
  * Formate le planning selon les options de présentation destinées au CLI.
  * @param {object} planning
- * @param {{format?: "grid"|"list", full?: boolean, day?: string}} [options]
+ * @param {{format?: "grid"|"list", full?: boolean, day?: string, week?: number}} [options]
  * @returns {string}
  */
 function formaterPlanning(planning, options = {}) {
-  if (options.format === "list") {
-    return formaterListe(filtrerParJour(fusionnerInterventions(planning), options.day));
-  }
-  return formaterGrille(planning, Boolean(options.full), options.day);
+  const content = options.format === "list"
+    ? formaterListe(filtrerParJour(fusionnerInterventions(planning), options.day))
+    : formaterGrille(planning, Boolean(options.full), options.day);
+  const week = options.week === undefined ? planning.period?.firstWeek : options.week;
+  if (week === undefined) return content;
+  const person = planning.person || {};
+  const detail = person.address || person.role || planning.address || planning.role || "";
+  const title = `Planning for ${person.raw || ""}${detail ? ` (${detail})` : ""} - Week ${week}`;
+  return `${title}\n\n${content}`;
 }
 
 /**
@@ -196,7 +201,7 @@ function consult(chemins, options) {
     return {
       ok: false,
       code: "INVALID_WEEK",
-      message: "La semaine doit être un entier compris entre 1 et 53.",
+      message: "Week must be an integer between 1 and 53.",
       details: { week },
     };
   }
@@ -208,7 +213,7 @@ function consult(chemins, options) {
     return {
       ok: false,
       code: "NO_VALID_FILE",
-      message: "Aucun fichier PLA valide et exploitable n'a été trouvé.",
+      message: "No valid, usable PLA file was found.",
       details: { anomalies: report.anomalies || [] },
     };
   }
@@ -219,11 +224,11 @@ function consult(chemins, options) {
       .filter((planning) => planning.type === options.type && planning.person)
       .map((planning) => [planning.person.normalized, planning.person.raw]))
       .values()]
-      .sort((a, b) => a.localeCompare(b, "fr"));
+      .sort((a, b) => a.localeCompare(b, "en"));
     return {
       ok: false,
       code: "UNKNOWN_PERSON",
-      message: `Personne inconnue : ${options.person}. Personnes connues : ${connus.length ? connus.join(", ") : "aucune"}.`,
+      message: `Unknown person: ${options.person}. Known people: ${connus.length ? connus.join(", ") : "none"}.`,
       details: { person: options.person, knownPeople: connus },
     };
   }
@@ -232,7 +237,7 @@ function consult(chemins, options) {
     return {
       ok: false,
       code: "WRONG_TYPE",
-      message: `Cette personne est de type ${recherche.actualType} ; utilisez ${option}.`,
+      message: `This person is a ${recherche.actualType}; use ${option}.`,
       details: { person: options.person, actualType: recherche.actualType },
     };
   }
@@ -250,7 +255,7 @@ function consult(chemins, options) {
     return {
       ok: false,
       code: "NO_PERIOD",
-      message: `Aucune période ne couvre la semaine ${week}. Périodes disponibles : ${formatees.join(", ")}.`,
+      message: `No planning period covers week ${week}. Available periods: ${formatees.join(", ")}.`,
       details: { week, periods },
     };
   }
@@ -258,7 +263,7 @@ function consult(chemins, options) {
     return {
       ok: false,
       code: "MULTIPLE_FILES",
-      message: `Plusieurs fichiers couvrent la semaine ${week} : ${couverts.map((planning) => planning.source.path).join(", ")} (conflit C4).`,
+      message: `Multiple files cover week ${week}: ${couverts.map((planning) => planning.source.path).join(", ")} (C4 conflict).`,
       details: { week, files: couverts.map((planning) => planning.source.path) },
     };
   }

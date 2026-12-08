@@ -23,10 +23,12 @@ npm start
 
 Sans argument, la commande affiche l'aide de la CLI.
 
-Première fonctionnalité disponible (EF1) :
+Commandes principales (EF1–EF3) :
 
 ```bash
 npm start -- validate <fichiers-ou-dossiers...> [--strict]
+npm start -- show <fichiers-ou-dossiers...> --client <nom> --week <semaine>
+npm start -- conflicts <fichiers-ou-dossiers...> [--week <semaine> | --from <semaine> --to <semaine>]
 ```
 
 Pour valider directement le jeu de données fourni :
@@ -50,7 +52,7 @@ absents, les tests correspondants sont ignorés avec un message explicite.
 ## Documentation
 
 La documentation détaillée est dans [`docs/README.md`](docs/README.md).
-Les problèmes rencontrés dans le cahier des charges pour EF1 sont dans
+Les problèmes rencontrés dans le cahier des charges, notamment pour EF1, EF2 et EF3, sont dans
 [`docs/PROBLEMES_CDC.md`](docs/PROBLEMES_CDC.md).
 Le guide pour contribuer sans être développeur est dans
 [`CONTRIBUTING.md`](CONTRIBUTING.md).
@@ -64,8 +66,6 @@ Le dossier `data_SujetA/` reprend le jeu de référence du cahier des charges :
 
 ## Arborescence
 
-## Arborescence
-
 ```
 Adom/
 ├── package.json
@@ -75,19 +75,17 @@ Adom/
 ├── Cahier des charges.pdf
 ├── data_SujetA/
 │   ├── planningDom/
-│   │   ├── *.pla
+│   │   └── *.pla
 │   └── planningInterv/
-│       ├── *.pla
+│       └── *.pla
 ├── docs/
-|   ├── exemples_graphiques
-|   |  └──...
 │   ├── README.md
 │   └── PROBLEMES_CDC.md
 ├── src/
 │   ├── cli.js
 │   ├── conflict.js
 │   ├── consult.js
-|   ├── graph.js    
+│   ├── graph.js
 │   ├── ical.js
 │   └── pla.js
 └── test/

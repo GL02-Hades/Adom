@@ -68,7 +68,7 @@ Légende des types :
 | # | Type | Réf. | Problème | Décision appliquée |
 |---|---|---|---|---|
 | I1 | Contradiction | EF7 – Entrées / Annexe B | Le dossier de sortie s'appelle `--out` dans EF7 et `--output` dans l'annexe B. | L'option s'appelle **`--output`**, comme dans l'annexe B (exemple concret d'utilisation). |
-| I2 | Contradiction | EF7 – Entrées, Traitements, Sorties / Annexe B | L'option de vérification s'appelle `--validate`, puis `--verifier` dans EF7, et `--verify` dans l'annexe B. | Le nom retenu est **`--verify`** (annexe B), avec un dossier de plannings en argument (voir I12 à I16). |
+| I2 | Contradiction | EF7 – Entrées, Traitements, Sorties / Annexe B | L'option de vérification s'appelle `--validate`, puis `--verifier` dans EF7, et `--verify` dans l'annexe B. | Le nom retenu est **`--verify`** (annexe B). L'option n'est pas encore implémentée (voir L5). |
 | I3 | Contradiction | Conventions communes / EF6, EF7, Annexe B | L'année est passée avec `--annee` dans les conventions et `--year` ailleurs. | L'option s'appelle **`--year`**. |
 | I4 | Ambiguïté | EF7 – Sorties | Le rapport doit compter les événements « arrondis », sans préciser le sens de l'arrondi. | Le **début est arrondi vers le bas** et la **fin vers le haut** à la demi-heure, pour que l'intervention soit couverte en entier. |
 | I5 | Erreur de grammaire | Fichier PLA d'intervenant – `indisponible` | `Indisponible (mot *(SP mot))` n'autorise que des mots, alors qu'un `SUMMARY` peut contenir n'importe quel texte (`:`, `(`, `;`, `,`…), ce qui produirait un fichier PLA invalide. | Les caractères interdits sont **remplacés par des espaces** ; un `SUMMARY` vide donne `Indisponible (Agenda)`. |
@@ -78,17 +78,12 @@ Légende des types :
 | I9 | Ambiguïté | EF7 – Sorties | Les notions d'événement « retenu » et « ignoré » ne sont pas définies. | **Retenu** : au moins une occurrence dans la plage demandée. **Ignoré** : tous les autres, y compris hors de la plage. |
 | I10 | Ambiguïté | EF7 – Sorties | Le nom des fichiers produits est donné par un exemple (`S1_19_Int_Champs.pla`), sans règle. | Le nom utilise le **dernier mot du nom de l'intervenant**, sans accents ni caractères spéciaux, comme dans le jeu de données (`S20_Int_Gross.pla`). |
 | I11 | Ambiguïté | Formats – import iCalendar | Seule la conversion des heures UTC (`Z`) est décrite ; le paramètre `TZID` (autre fuseau) n'est pas évoqué. | Une heure avec `TZID` est lue comme une **heure locale française**. |
-| I12 | Contradiction | EF7 – Traitements / Objectifs, Sorties | Le traitement 2 dit « si `--validate` est passé, valider le fichier ics », alors que les objectifs et les sorties parlent de vérifier la compatibilité avec les interventions prévues (« rapport de conflits si `--verifier` »), avec un dossier en argument. | `--verify <dossier>` vérifie la **compatibilité** avec les plannings du dossier. La validité du fichier `.ics` est toujours contrôlée, avec ou sans l'option. |
-| I13 | Ambiguïté | EF7 – Objectifs, Sorties | « Compatible avec les interventions prévues » n'est pas défini. | La **détection des conflits d'EF3** est réutilisée sur les fichiers produits et le dossier `--verify`, limitée à l'intervenant importé (C1, C2, C4…). Les créneaux « non vérifiables » d'EF3 sont ignorés : pour un intervenant importé, ce sont ses cases `Indisponible (...)`. |
-| I14 | Ambiguïté | EF7 – Traitements | Toute cellule importée est `Indisponible (...)` : une vraie visite chez un bénéficiaire serait donc toujours vue comme un conflit. | Avec `--verify`, un événement dont le `SUMMARY` contient le nom d'un bénéficiaire connu, ou dont le `LOCATION` contient son adresse (comparaison normalisée, mots entiers), devient la cellule **`Bénéficiaire (Adresse)`** ; sinon `Indisponible (...)`. |
-| I15 | Ambiguïté | EF7 – Sorties, Gestion des erreurs | Le CDC ne dit pas si un conflit empêche l'écriture des fichiers PLA. | Les fichiers sont **écrits**, puis le rapport de conflits est affiché. Le code retour vaut **`1`** s'il y a au moins un conflit (EF3 les classe en gravité « erreur »). Un fichier invalide du dossier `--verify` est ignoré avec un avertissement. |
-| I16 | Contradiction | ENF5 / EF3 | L'ENF5 impose des messages en anglais, mais les messages de conflit produits par EF3 sont en français. | Les messages d'EF3 sont **repris tels quels**, pour rester cohérents avec la commande `conflicts`. Le reste du rapport (`Conflicts with`, `Summary`) est en anglais. |
 
 ## 6. Points volontairement laissés de côté pour EF7
 
 | # | Sujet | Raison |
 |---|---|---|
-| L5 | Option `--verify` et reconnaissance d'un domicile connu (`SUMMARY`, `LOCATION`) | **Résolu** : implémentés une fois EF3 disponible (voir I12 à I16). |
+| L5 | Option `--verify` et reconnaissance d'un domicile connu (`SUMMARY`, `LOCATION`) | Dépend d'EF3 (détection des conflits). En attendant, toutes les cellules importées sont `Indisponible (...)`. |
 | L6 | Propriété `DURATION` (à la place de `DTEND`) | Non citée par le CDC : un événement sans `DTEND` est ignoré avec un avertissement. |
 | L7 | Exceptions de répétition (`EXDATE`) | Non citées par le CDC : elles ne sont pas prises en compte. |
 
@@ -121,33 +116,12 @@ Légende des types :
 |---|---|---|---|---|
 | EF2-1 | Ambiguïté | EF2 – Recherche d'une personne | Le CDC demande de retrouver une personne par son nom normalisé, mais ne fournit aucune liste de personnes ni de règle pour les noms identiques après normalisation. Il ne précise pas non plus comment distinguer, par exemple, un client et un intervenant ayant la même clé normalisée. | En l'absence de liste de référence, l'index est construit à partir des personnes des plannings PLA valides : clé = nom normalisé, valeur = type (`home` ou `worker`). Le type demandé par `--client` ou `--worker` sert à choisir les plannings correspondants ; si le nom n'existe que sous l'autre type, la recherche renvoie `wrong-type`. **À confirmer** : le CDC doit préciser si le type demandé suffit à distinguer deux personnes ayant le même nom normalisé. Ajouter/valider des tests où une même clé existe en `home` et en `worker`, ainsi que le cas où elle n'existe que sous le type opposé. |
 
-# 10. Problèmes du cahier des charges rencontrés pour EF4 et EF5
+## 10. Problèmes rencontrés pour EF3 (détection des conflits)
 
-## Fonctionnalités EF4 et EF5 (Génération de graphiques SVG)
-
-L'implémentation des fonctionnalités **EF4** (`graphsem`) et **EF5** (`graphdist`) présente plusieurs choix d'interface et de gestion des erreurs qui s'écartent de la formulation stricte de l'annexe B et de certaines exigences transverses du cahier des charges. Ces adaptations visent à lever les ambiguïtés fonctionnelles et à assurer une utilisation cohérente en ligne de commande.
-
-### 1. Noms des commandes et signature des options (`graphsem` et `graphdist` vs `stats interventions`/`workers`)
-
-* **Choix retenu :** Exposition de deux commandes dédiées directement à la racine de la CLI (`adom graphsem` et `adom graphdist`), accompagnées de paramètres positionnels explicites (`<arg1> <arg2>`) et des options `--dir` (dossier source par défaut `.`) et `--out` (fichier SVG de sortie avec valeur par défaut explicite).
-* **Justification :**
-  * **Séparation des responsabilités :** regrouper sous une même sous-commande `stats` deux visualisations aux entrées hétérogènes (une plage de semaines et un mode d'agrégation d'un côté ; un bénéficiaire unique et une semaine précise de l'autre) rendait la syntaxe Caporal.js confuse et multipliait les combinaisons d'options mutuellement exclusives.
-  * **Ergonomie en ligne de commande :** l'usage d'arguments positionnels courts pour les paramètres obligatoires (`domicile | intervenant | ensemble` et `NULL | OUI` pour EF4 ; `<client>` et `<semaine>` pour EF5) simplifie l'appel courant et évite les oublis d'options.
-  * **Valeurs par défaut sûres :** l'ajout de `--dir` (défaut `.`) et `--out` (`weekly_interventions.svg` / `daily_workers.svg`) associés à `--force` permet d'exécuter rapidement les commandes sur le répertoire courant tout en protégeant les fichiers existants contre l'écrasement accidentel (cohérence avec EF6 et EF7).
-
-### 2. Paramètre d'intégration au rapport d'activité (`NULL | OUI`) dans `graphsem` (EF4)
-
-* **Choix retenu :** Passage explicite d'un second argument obligatoire `NULL` ou `OUI` dans `graphsem` pour contrôler le format de sortie SVG (graphique autonome ou encapsulé dans une balise `<section class="rapport-activite" data-integration="OUI">` avec récapitulatif et légende).
-* **Justification :** Le cahier des charges mentionne l'intégration possible des graphiques dans un rapport d'activité sans préciser le mécanisme d'export ou de balisage attendu. Rendre ce mode explicite via un paramètre binaire (`NULL | OUI`) garantit un comportement déterministe, testable automatiquement et directement exploitable pour une intégration documentaire ultérieure sans altérer le rendu SVG brut lorsque `NULL` est choisi.
-
-### 3. Langue des messages d'erreur de validation des arguments (français vs ENF5)
-
-* **Choix retenu :** Conservation de messages d'erreur en français pour les contrôles de saisie propres aux commandes `graphsem` et `graphdist` (`"Erreur sur arg1 : ..."`, `"Erreur sur arg2 : ..."`, `"semaine incorrect"`, `"domicile incorrect"`, `"Le graphique n'est pas possible car il manque une data : erreur"`), tandis que les erreurs techniques d'entrée/sortie et d'anomalies PLA restent en anglais conformément à l'ENF5.
-* **Justification :** Les libellés en français correspondent aux spécifications de recettes fonctionnelles définies lors de la conception des cas d'utilisation EF4/EF5 afin de fournir un retour immédiatement intelligible aux utilisateurs francophones de l'association Adom lors d'une erreur de paramètre métier (mode cible, semaine ou domicile inconnu).
-
-### 4. Gestion des erreurs et données manquantes dans `graphdist` (EF5 vs EF2)
-
-* **Choix retenu :** Distinction explicite entre une semaine invalide (`semaine incorrect`), un domicile inconnu (`domicile incorrect`) et l'absence de données couvrant ce domicile sur la semaine demandée (`Le graphique n'est pas possible car il manque une data : erreur`), avec arrêt du traitement et code de retour `1` sans génération de fichier SVG vide. De plus, lorsque plusieurs fichiers PLA couvrent un même domicile sur la semaine demandée, leurs cellules non vides sont fusionnées plutôt que de rejeter la requête.
-* **Justification :**
-* **Pertinence visuelle :** contrairement à une consultation textuelle (EF2) qui peut afficher un planning vide ou un simple message informatif, générer un graphique SVG à barres nulles lorsqu'aucun planning ne couvre la semaine induirait en erreur sur l'activité réelle du domicile. Le blocage explicite évite la production de graphiques trompeurs.
-* **Résilience des données :** la fusion multi-fichiers et la lecture de secours (`readPlaFallback`) permettent de produire un graphique exploitable même lorsque le planning d'un domicile est réparti sur plusieurs fichiers ou comporte des anomalies mineures de formatage tolérées par EF1.
+| # | Type | Réf. | Problème | Décision appliquée |
+|---|---|---|---|---|
+| EF3-1 | Erreur d'interprétation | EF3 – comparaison inverse C2 | Une cellule d'intervenant `Indisponible (...)` a la même forme parenthésée que `Bénéficiaire (Adresse)`. La traiter comme une affectation produisait à tort un domicile « indiqué » mais non vérifiable. | Le parcours C2 distingue le libellé `Indisponible` et l'ignore : une indisponibilité n'est pas une affectation à un domicile. |
+| EF3-2 | Contradiction d'interface | EF2 / Annexe B | Le nom `consult` utilisé par l'implémentation ne correspond pas à la commande `show` de l'annexe B. | La commande publique EF2 est `show`. |
+| EF3-3 | Écart d'interface | EF3 – Entrées / Sorties | L'implémentation initiale acceptait un seul dossier et n'offrait pas l'écriture du rapport demandée par le CDC. | La commande accepte `<paths...>` (fichiers PLA et dossiers), et `--sortie <file>` écrit le rapport dans un fichier. Une erreur d'écriture est signalée explicitement et renvoie un code non nul. |
+| EF3-4 | Exigence transversale | ENF5 | Les messages EF2/EF3 et le résumé EF3 étaient en français, contrairement à l'obligation de messages utilisateur en anglais. Certaines erreurs du CLI étaient également écrites sur `stdout`. | Les messages et résumés EF2/EF3 sont en anglais ; les erreurs sont envoyées sur `stderr`, les résultats et avertissements sur `stdout`. |
+| EF3-5 | Dette d'implémentation | EF2 – affichage | Le CLI contenait une seconde implémentation du formatage grille/liste alors que `consult.js` expose déjà ces fonctions. | Le CLI réutilise maintenant `formaterPlanning` de `consult.js`, qui est l'unique point de formatage EF2. |
