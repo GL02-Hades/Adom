@@ -109,3 +109,10 @@ Légende des types :
 | L8 | Bloc `VTIMEZONE` / paramètre `TZID` | Heures flottantes (voir E1) : un agenda réglé sur un autre fuseau affiche les heures du planning sans conversion. |
 | L9 | Périodes à cheval sur deux années | Un nom de fichier PLA impose semaine de début <= semaine de fin ; une seule année (`--year`) est donc utilisée par export. |
 | L10 | Exceptions (`EXDATE`), rappels (`VALARM`) | Non demandés par le CDC : ils ne sont pas produits. |
+
+## 9. Problèmes rencontrés pour EF2 (recherche par nom normalisé)
+
+| # | Type | Réf. | Problème | Décision appliquée |
+|---|---|---|---|---|
+| EF2-1 | Ambiguïté | EF2 – Recherche d'une personne | Le CDC demande de retrouver une personne par son nom normalisé, mais ne fournit aucune liste de personnes ni de règle pour les noms identiques après normalisation. Il ne précise pas non plus comment distinguer, par exemple, un client et un intervenant ayant la même clé normalisée. | En l'absence de liste de référence, l'index est construit à partir des personnes des plannings PLA valides : clé = nom normalisé, valeur = type (`home` ou `worker`). Le type demandé par `--client` ou `--worker` sert à choisir les plannings correspondants ; si le nom n'existe que sous l'autre type, la recherche renvoie `wrong-type`. **À confirmer** : le CDC doit préciser si le type demandé suffit à distinguer deux personnes ayant le même nom normalisé. Ajouter/valider des tests où une même clé existe en `home` et en `worker`, ainsi que le cas où elle n'existe que sous le type opposé. |
+
