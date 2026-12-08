@@ -1131,7 +1131,66 @@ function writeIcsFile(content, outputPath, options = {}) {
   return { written: target, anomalies: [] };
 }
 
+// 17. Import : vérification de compatibilité (--verify, EF7)
 
+/**
+ * Lit les plannings du dossier --verify (EF1) et prépare la liste des
+ * domiciles connus, pour reconnaître les bénéficiaires à l'import.
+ * Les fichiers contenant une erreur sont ignorés.
+ * @param {string[]} verifyPaths Fichiers ou dossiers PLA.
+ * @returns {{normalized: string, address: string, cell: string}[]}
+ */
+function loadHomes(verifyPaths) {
+  const report = validatePaths(verifyPaths);
+  const plannings = report.files.filter((file) => file.errors === 0).map((file) => file.planning);
+  return indexHomes(plannings);
+}
+
+/**
+ * Vérifie que les plannings PLA importés sont compatibles avec les plannings
+ * du dossier --verify, en réutilisant la détection des conflits d'EF3.
+ * Ne garde que les conflits de l'intervenant importé.
+ * @param {string} outputDir Dossier où les fichiers PLA importés ont été écrits.
+ * @param {string[]} verifyPaths Fichiers ou dossiers PLA de référence (--verify).
+ * @param {{worker: string, fromWeek?: number, toWeek?: number}} options
+ * @returns {{conflicts: Object[], anomalies: Object[]}}
+ */
+function verifyImport(outputDir, verifyPaths, options) {
+  // Chargé ici pour éviter toute dépendance circulaire entre modules.
+  const { detectConflicts } = require("./conflict");
+  const source = verifyPaths.join(", ");
+
+  // 1. Le dossier de référence doit exister.
+  const missing = verifyPaths.filter((item) => !fs.existsSync(item));
+  if (missing.length > 0) {
+    return {
+      conflicts: [],
+      anomalies: missing.map((item) => makeAnomaly("error", item, "cannot access verification path")),
+    };
+  }
+
+  // 2. Détection des conflits (EF3), filtrée sur l'intervenant importé.
+  const result = detectConflicts({
+    paths: [outputDir, ...verifyPaths],
+    worker: options.worker.split(" -- ")[0],
+    from: options.fromWeek ?? DEFAULT_FROM_WEEK,
+    to: options.toWeek ?? DEFAULT_TO_WEEK,
+  });
+
+  // 3. Erreur renvoyée par EF3 (code en anglais, ENF5).
+  if (!result.ok) {
+    return {
+      conflicts: [],
+      anomalies: [makeAnomaly("error", source, `verification failed (${result.code})`)],
+    };
+  }
+
+  // 4. Fichiers invalides : écartés de la vérification, avec un avertissement.
+  const anomalies = result.invalidFiles.map((file) =>
+    makeAnomaly("warning", file.path, "invalid PLA file ignored by the verification"));
+
+  return { conflicts: result.conflicts, anomalies };
+}
 
 
 // ----------------------------------------------------------------------------
@@ -1166,4 +1225,6 @@ module.exports = {
   writeIcsFile,
   indexHomes,
   matchHome,
+  loadHomes,
+  verifyImport,
 };

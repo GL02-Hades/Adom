@@ -22,7 +22,7 @@ const {
   parseIcsFile, parseIcsContent, unfoldLines, parseIcsDateTime, isoWeek, isoWeekToDate, toSlot, expandEvent,
   makeUnavailableCell, buildWeekGrids, groupPeriods, renderPla, plaFileName, importIcs, writePlaFiles, 
   groupInterventions, slotToIcsDateTime, escapeIcsText, foldLine, buildEvents, buildCalendar, exportIcs,
-  writeIcsFile, indexHomes, matchHome
+  writeIcsFile, indexHomes, matchHome, loadHomes, verifyImport
 } = require("../src/ical");
 
 
@@ -721,3 +721,81 @@ test("un fichier PLA avec un bénéficiaire reconnu est relu sans erreur par EF1
   assert.deepEqual(result.anomalies.filter((item) => item.severity === "error"), []);
 });
 
+// 18. Import : vérification de compatibilité (EF7, --verify)
+
+const JEANNOT_HEADER = "M. Jeannot -- 5, rue Parnas, 99117 Tiloint";
+
+/**
+ * Crée un dossier temporaire avec "dom/" (planning de M. Jeannot en S21, qui
+ * attend M. Champs le lundi de 6h30 à 7h00) et "out/" (sortie de l'import).
+ * @returns {{root: string, dom: string, out: string}}
+ */
+function verifyFixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "adom-"));
+  const dom = path.join(root, "dom");
+  const out = path.join(root, "out");
+  fs.mkdirSync(dom);
+  const grid = emptySlots();
+  grid[13][0] = "Soins (M. Champs)";
+  // renderPla écrit "### <en-tête>" : il sert aussi pour un planning de domicile.
+  fs.writeFileSync(path.join(dom, "S21_Dom_Jeannot.pla"), renderPla(JEANNOT_HEADER, grid), "utf8");
+  return { root, dom, out };
+}
+
+/**
+ * Écrit un fichier .ics d'un seul événement le lundi 18/05/2026 de 6h30 à 7h00.
+ * @param {string} directory
+ * @param {string} summary
+ * @returns {string} chemin du fichier
+ */
+function oneEventIcs(directory, summary) {
+  const filePath = path.join(directory, "agenda.ics");
+  const lines = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN",
+    "BEGIN:VEVENT", "UID:1@test", "DTSTART:20260518T063000", "DTEND:20260518T070000",
+    `SUMMARY:${summary}`, "END:VEVENT", "END:VCALENDAR",
+  ];
+  fs.writeFileSync(filePath, lines.join("\r\n") + "\r\n", "utf8");
+  return filePath;
+}
+
+test("loadHomes lit les domiciles du dossier --verify", () => {
+  const { root, dom } = verifyFixture();
+  const homes = loadHomes([dom]);
+  fs.rmSync(root, { recursive: true, force: true });
+
+  assert.equal(homes.length, 1);
+  assert.equal(homes[0].cell, JEANNOT_CELL);
+});
+
+test("verifyImport signale un conflit C1 quand l'intervenant est indisponible", () => {
+  const { root, dom, out } = verifyFixture();
+  const { files } = importIcs(CHAMPS_FILE, CHAMPS_OPTIONS); // lundi S21 : Indisponible (Tournée matin)
+  writePlaFiles(files, out);
+  const result = verifyImport(out, [dom], CHAMPS_OPTIONS);
+  fs.rmSync(root, { recursive: true, force: true });
+
+  assert.deepEqual(result.anomalies, []);
+  assert.equal(result.conflicts.length, 1);
+  assert.equal(result.conflicts[0].type, "C1");
+  assert.equal(result.conflicts[0].week, 21);
+});
+
+test("verifyImport : bénéficiaire reconnu à l'import -> aucun conflit", () => {
+  const { root, dom, out } = verifyFixture();
+  const icsPath = oneEventIcs(root, "Soins M. Jeannot");
+  const options = { worker: WORKER, year: 2026, fromWeek: 21, toWeek: 21, homes: loadHomes([dom]) };
+  const { files } = importIcs(icsPath, options);
+  writePlaFiles(files, out);
+  const result = verifyImport(out, [dom], options);
+  fs.rmSync(root, { recursive: true, force: true });
+
+  assert.deepEqual(result.anomalies, []);
+  assert.deepEqual(result.conflicts, []);
+});
+
+test("verifyImport : dossier --verify introuvable -> erreur", () => {
+  const result = verifyImport("out", ["does-not-exist"], CHAMPS_OPTIONS);
+  assert.deepEqual(result.conflicts, []);
+  assert.equal(result.anomalies[0].severity, "error");
+});
