@@ -18,6 +18,8 @@
     "node": ">=18"
   },
   "dependencies": {
-    "@caporal/core": "^2.0.7"
+    "@caporal/core": "^2.0.7",
+    "vega": "^6.4.0",
+    "vega-lite": "^6.5.0"
   }
 }
