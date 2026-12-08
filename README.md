@@ -64,6 +64,8 @@ Le dossier `data_SujetA/` reprend le jeu de référence du cahier des charges :
 
 ## Arborescence
 
+## Arborescence
+
 ```
 Adom/
 ├── package.json
@@ -73,15 +75,24 @@ Adom/
 ├── Cahier des charges.pdf
 ├── data_SujetA/
 │   ├── planningDom/
-│   │   └── *.pla
+│   │   ├── *.pla
 │   └── planningInterv/
-│       └── *.pla
+│       ├── *.pla
 ├── docs/
 │   ├── README.md
 │   └── PROBLEMES_CDC.md
 ├── src/
 │   ├── cli.js
+│   ├── conflict.js
+│   ├── consult.js
+│   ├── ical.js
 │   └── pla.js
 └── test/
+    ├── data/
+    │   ├── champs.ics
+    │   └── sample.ics
+    ├── conflict.test.js
+    ├── consult.test.js
+    ├── ical.test.js
     └── pla.test.js
 ```
